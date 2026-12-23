@@ -107,7 +107,7 @@ static const char keyboard_symbols[40] = {
 33,64,35,36,37,94,38,42,40,41,
 45,95,61,43,91,93,123,125,59,58,
 39,34,44,46,60,62,63,47,92,126,
-124,96,43,61,KB_PAGE,KB_SPACE,KB_DELETE,KB_SAVE,95,45
+124,96,43,61,95,45,KB_PAGE,KB_SPACE,KB_DELETE,KB_SAVE
 };
 static char keyboard_key_at(const LockboxKeyboardModel* m,uint8_t row,uint8_t col) {
  return m->symbols?keyboard_symbols[row*10+col]:keyboard_alpha[row*10+col];
