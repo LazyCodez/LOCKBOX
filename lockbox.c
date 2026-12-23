@@ -570,23 +570,26 @@ int32_t lockbox_app(void* p) {
         view_dispatcher_run(app->dispatcher);
         if(!app->launch_u2f) break;
 
+        /*
+         * The password-manager data model is larger than the original TOTP
+         * app. Release the entire LOCKBOX allocation before starting FIDO so
+         * ZeroFIDO gets the largest possible heap. The encrypted vault stays
+         * on storage and is reopened only after FIDO exits.
+         */
         app->launch_u2f = false;
         lockbox_ui_deinit(app);
+        memset(app, 0, sizeof(LockboxApp));
+        furi_record_close(RECORD_STORAGE);
+        free(app);
 
         /* Run the real USB HID FIDO/U2F implementation inside this FAP. */
         (void)zerofido_main(NULL);
 
-        /*
-         * Re-lock LOCKBOX after returning from the security-key module.
-         * Keep the encrypted blob, but wipe the decrypted accounts and key.
-         */
-        memset(app->accounts, 0, sizeof(app->accounts));
-        memset(app->key, 0, sizeof(app->key));
-        memset(app->password, 0, sizeof(app->password));
-        memset(app->first_password, 0, sizeof(app->first_password));
-        app->count = 0;
-        app->showing_code = false;
-
+        /* Recreate LOCKBOX in a locked state after the FIDO module exits. */
+        app = malloc(sizeof(LockboxApp));
+        furi_check(app);
+        memset(app, 0, sizeof(LockboxApp));
+        app->storage = furi_record_open(RECORD_STORAGE);
         lockbox_ui_init(app);
         if(load_encrypted(app)) {
             set_password_callback(app, unlock_done, "Enter LOCKBOX PIN");
