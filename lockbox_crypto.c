@@ -87,17 +87,37 @@ static void sha256_final(Sha256* s,uint8_t out[32]) {
     memset(s,0,sizeof(*s));
 }
 
-static void hmac_sha256(
-    const uint8_t* key,size_t key_len,const uint8_t* data,size_t data_len,uint8_t out[32]) {
-    uint8_t k0[64]={0},inner[32],ipad[64],opad[64];
+typedef struct {
+    Sha256 inner_base;
+    Sha256 outer_base;
+} HmacSha256;
+
+static void hmac_sha256_init(HmacSha256* h,const uint8_t* key,size_t key_len) {
+    uint8_t k0[64]={0},ipad[64],opad[64];
     if(key_len>64) {
         Sha256 t;sha256_init(&t);sha256_update(&t,key,key_len);sha256_final(&t,k0);
     } else if(key_len) memcpy(k0,key,key_len);
     for(size_t i=0;i<64;i++){ipad[i]=k0[i]^0x36U;opad[i]=k0[i]^0x5cU;}
-    Sha256 s;sha256_init(&s);sha256_update(&s,ipad,64);sha256_update(&s,data,data_len);sha256_final(&s,inner);
-    sha256_init(&s);sha256_update(&s,opad,64);sha256_update(&s,inner,32);sha256_final(&s,out);
-    memset(k0,0,sizeof(k0));memset(inner,0,sizeof(inner));
-    memset(ipad,0,sizeof(ipad));memset(opad,0,sizeof(opad));
+    sha256_init(&h->inner_base);sha256_update(&h->inner_base,ipad,64);
+    sha256_init(&h->outer_base);sha256_update(&h->outer_base,opad,64);
+    memset(k0,0,sizeof(k0));memset(ipad,0,sizeof(ipad));memset(opad,0,sizeof(opad));
+}
+
+static void hmac_sha256_run(
+    const HmacSha256* h,const uint8_t* data,size_t data_len,uint8_t out[32]) {
+    uint8_t inner[32];
+    Sha256 s=h->inner_base;
+    sha256_update(&s,data,data_len);sha256_final(&s,inner);
+    s=h->outer_base;sha256_update(&s,inner,sizeof(inner));sha256_final(&s,out);
+    memset(inner,0,sizeof(inner));
+}
+
+static void hmac_sha256(
+    const uint8_t* key,size_t key_len,const uint8_t* data,size_t data_len,uint8_t out[32]) {
+    HmacSha256 h;
+    hmac_sha256_init(&h,key,key_len);
+    hmac_sha256_run(&h,data,data_len,out);
+    memset(&h,0,sizeof(h));
 }
 
 static void pbkdf2_block(
@@ -109,14 +129,17 @@ static void pbkdf2_block(
     input[salt_len+1]=(uint8_t)(block_index>>16);
     input[salt_len+2]=(uint8_t)(block_index>>8);
     input[salt_len+3]=(uint8_t)block_index;
-    hmac_sha256((const uint8_t*)password,password_len,input,salt_len+4,u);
+    HmacSha256 h;
+    hmac_sha256_init(&h,(const uint8_t*)password,password_len);
+    hmac_sha256_run(&h,input,salt_len+4,u);
     memcpy(acc,u,32);
     for(uint32_t i=1;i<PBKDF2_ITERATIONS;i++) {
-        hmac_sha256((const uint8_t*)password,password_len,u,32,u);
+        hmac_sha256_run(&h,u,32,u);
         for(size_t j=0;j<32;j++)acc[j]^=u[j];
     }
     memcpy(out,acc,32);
-    memset(input,0,sizeof(input));memset(u,0,sizeof(u));memset(acc,0,sizeof(acc));
+    memset(&h,0,sizeof(h));memset(input,0,sizeof(input));
+    memset(u,0,sizeof(u));memset(acc,0,sizeof(acc));
 }
 
 bool lockbox_derive_key(
