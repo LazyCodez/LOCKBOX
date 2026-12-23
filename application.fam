@@ -77,7 +77,7 @@ App(
             ],
             cdefines=[
                 "ZF_USB_ONLY=1",
-                "ZF_RELEASE_DIAGNOSTICS=0",
+                "ZF_RELEASE_DIAGNOSTICS=1",
                 "ZF_USB_DIAGNOSTICS=0",
                 "ZF_AUTO_ACCEPT_REQUESTS=0",
                 "ZF_DEV_SCREENSHOT=0",
