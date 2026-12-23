@@ -1,0 +1,5 @@
+dist/
+.fbt/
+.ufbt/
+__pycache__/
+*.pyc
