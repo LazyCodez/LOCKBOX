@@ -43,7 +43,7 @@ int32_t lockbox_app(void* p) {
     while(app.running) {
         InputEvent event;
         if(furi_message_queue_get(app.input_queue, &event, FuriWaitForever) == FuriStatusOk) {
-            if(event.type == InputType短 && event.key == InputKeyBack) {
+            if(event.type == InputTypeShort && event.key == InputKeyBack) {
                 app.running = false;
             }
         }
