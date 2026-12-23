@@ -1,0 +1,29 @@
+name: Build Lockbox
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure Unleashed SDK
+        run: |
+          python3 -m pip install --upgrade ufbt
+          ufbt update --index-url=https://up.unleashedflip.com/directory.json --channel=dev
+
+      - name: Build FAP
+        run: ufbt
+
+      - name: Upload FAP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lockbox-FAP
+          path: dist/*.fap
+          if-no-files-found: error
