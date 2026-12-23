@@ -34,6 +34,7 @@ extern int32_t zerofido_main(void* p);
 #define VIEW_TEXT 1
 #define VIEW_CODE 2
 #define VIEW_STATUS 3
+#define VIEW_ENTRY_MENU 4
 #define MENU_ADD_TOTP 0
 #define MENU_ADD_PASSWORD 1
 #define MENU_ADD_COMBO 2
@@ -55,6 +56,7 @@ typedef struct {
     ViewDispatcher* dispatcher;
     Gui* gui;
     Submenu* menu;
+    Submenu* entry_menu;
     LockboxKeyboard* text_input;
     Widget* code_view;
     Widget* status_view;
@@ -85,6 +87,8 @@ static void launch_u2f(LockboxApp* app);
 static void username_done(void* context);
 static void saved_password_done(void* context);
 static void finish_entry(LockboxApp* app);
+static void change_password_done(void* context);
+static void entry_menu_callback(void* context,InputType type,uint32_t index);
 
 
 #define KB_SPACE ((char)1)
@@ -679,13 +683,67 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         return;
     }
     size_t account=index-4;
-    if(account>=app->count) return;
-    if(type==InputTypeLong) {
-        for(size_t i=account;i+1<app->count;i++) app->accounts[i]=app->accounts[i+1];
+    if(account>=app->count || type!=InputTypeShort) return;
+    app->selected=account;
+    submenu_reset(app->entry_menu);
+    submenu_set_header(app->entry_menu,app->accounts[account].label);
+    submenu_add_item_ex(app->entry_menu,"View account",0,entry_menu_callback,app);
+    submenu_add_item_ex(app->entry_menu,"Add / change password",1,entry_menu_callback,app);
+    submenu_add_item_ex(app->entry_menu,"Delete account",2,entry_menu_callback,app);
+    submenu_add_item_ex(app->entry_menu,"Back",3,entry_menu_callback,app);
+    view_dispatcher_switch_to_view(app->dispatcher,VIEW_ENTRY_MENU);
+}
+
+static void entry_menu_callback(void* context,InputType type,uint32_t index) {
+    LockboxApp* app=context;
+    if(type!=InputTypeShort || app->selected>=app->count) return;
+    if(index==0) {
+        show_code(app,app->selected);
+    } else if(index==1) {
+        memset(app->saved_password_buffer,0,sizeof(app->saved_password_buffer));
+        lockbox_keyboard_reset(app->text_input);
+        lockbox_keyboard_set_minimum_length(app->text_input,1);
+        lockbox_keyboard_set_header_text(app->text_input,"New saved password");
+        lockbox_keyboard_set_result_callback(app->text_input,change_password_done,app,
+                                             app->saved_password_buffer,sizeof(app->saved_password_buffer),true);
+        view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
+    } else if(index==2) {
+        for(size_t i=app->selected;i+1<app->count;i++) app->accounts[i]=app->accounts[i+1];
         app->count--;
-        save_accounts(app);
+        memset(&app->accounts[app->count],0,sizeof(Account));
+        if(!save_accounts(app)) {
+            status_show(app,"LOCKBOX","Could not delete account");
+            return;
+        }
         menu_rebuild(app);
-    } else if(type==InputTypeShort) show_code(app,account);
+        view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
+    } else {
+        view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
+    }
+}
+
+static void change_password_done(void* context) {
+    LockboxApp* app=context;
+    if(app->selected>=app->count || !app->saved_password_buffer[0] ||
+       !field_safe(app->saved_password_buffer)) {
+        status_show(app,"LOCKBOX","Invalid password");
+        return;
+    }
+    Account* account=&app->accounts[app->selected];
+    char previous[SAVED_PASSWORD_LEN];
+    strlcpy(previous,account->saved_password,sizeof(previous));
+    strlcpy(account->saved_password,app->saved_password_buffer,sizeof(account->saved_password));
+    if(!save_accounts(app)) {
+        strlcpy(account->saved_password,previous,sizeof(account->saved_password));
+        memset(previous,0,sizeof(previous));
+        memset(app->saved_password_buffer,0,sizeof(app->saved_password_buffer));
+        status_show(app,"LOCKBOX","Could not save new password");
+        return;
+    }
+    memset(previous,0,sizeof(previous));
+    memset(app->saved_password_buffer,0,sizeof(app->saved_password_buffer));
+    menu_rebuild(app);
+    show_code(app,app->selected);
 }
 
 static void menu_rebuild(LockboxApp* app) {
@@ -711,10 +769,12 @@ static void show_code(LockboxApp* app,size_t index) {
 static void lockbox_ui_init(LockboxApp* app) {
     app->dispatcher = view_dispatcher_alloc();
     app->menu = submenu_alloc();
+    app->entry_menu = submenu_alloc();
     app->text_input = lockbox_keyboard_alloc();
 
     /* Detail and status widgets are allocated only when first needed. */
     view_dispatcher_add_view(app->dispatcher, VIEW_MENU, submenu_get_view(app->menu));
+    view_dispatcher_add_view(app->dispatcher, VIEW_ENTRY_MENU, submenu_get_view(app->entry_menu));
     view_dispatcher_add_view(app->dispatcher, VIEW_TEXT, lockbox_keyboard_get_view(app->text_input));
     view_dispatcher_set_event_callback_context(app->dispatcher, app);
     view_dispatcher_set_navigation_event_callback(app->dispatcher, navigation_callback);
@@ -727,6 +787,7 @@ static void lockbox_ui_init(LockboxApp* app) {
 static void lockbox_ui_deinit(LockboxApp* app) {
     if(app->dispatcher) {
         view_dispatcher_remove_view(app->dispatcher, VIEW_MENU);
+        view_dispatcher_remove_view(app->dispatcher, VIEW_ENTRY_MENU);
         view_dispatcher_remove_view(app->dispatcher, VIEW_TEXT);
         if(app->code_view) view_dispatcher_remove_view(app->dispatcher, VIEW_CODE);
         if(app->status_view) view_dispatcher_remove_view(app->dispatcher, VIEW_STATUS);
@@ -735,6 +796,7 @@ static void lockbox_ui_deinit(LockboxApp* app) {
     if(app->status_view) widget_free(app->status_view);
     if(app->code_view) widget_free(app->code_view);
     if(app->text_input) lockbox_keyboard_free(app->text_input);
+    if(app->entry_menu) submenu_free(app->entry_menu);
     if(app->menu) submenu_free(app->menu);
     if(app->dispatcher) view_dispatcher_free(app->dispatcher);
     if(app->gui) furi_record_close(RECORD_GUI);
@@ -743,6 +805,7 @@ static void lockbox_ui_deinit(LockboxApp* app) {
     app->code_view = NULL;
     app->text_input = NULL;
     app->menu = NULL;
+    app->entry_menu = NULL;
     app->dispatcher = NULL;
     app->gui = NULL;
 }
