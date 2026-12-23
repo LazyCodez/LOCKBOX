@@ -282,10 +282,10 @@ static void code_refresh(LockboxApp* app) {
         widget_add_string_element(app->code_view,2,29,AlignLeft,AlignCenter,FontSecondary,passline);
     }
     if(a->secret[0]) {
-        widget_add_string_element(app->code_view,64,43,AlignCenter,AlignCenter,FontBigNumbers,code);
+        widget_add_string_element(app->code_view,64,39,AlignCenter,AlignCenter,FontBigNumbers,code);
         uint32_t now=furi_hal_rtc_get_timestamp();
         char timer[24]; snprintf(timer,sizeof(timer),"%lu s",(unsigned long)(30U-(now%30U)));
-        widget_add_string_element(app->code_view,64,55,AlignCenter,AlignCenter,FontSecondary,timer);
+        widget_add_string_element(app->code_view,64,49,AlignCenter,AlignCenter,FontSecondary,timer);
     } else {
         widget_add_string_element(app->code_view,64,44,AlignCenter,AlignCenter,FontSecondary,"Password only");
     }
@@ -414,6 +414,7 @@ static void label_done(void* context) {
         text_input_set_result_callback(app->text_input,secret_done,app,app->secret_buffer,sizeof(app->secret_buffer),true);
     } else {
         text_input_reset(app->text_input);
+        text_input_set_minimum_length(app->text_input,0);
         text_input_set_header_text(app->text_input,"Username (optional)");
         text_input_set_result_callback(app->text_input,username_done,app,app->username_buffer,sizeof(app->username_buffer),true);
     }
