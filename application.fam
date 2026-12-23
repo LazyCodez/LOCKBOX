@@ -5,7 +5,6 @@ App(
     entry_point="lockbox_app",
     stack_size=2 * 1024,
     fap_version=(1, 0),
-    fap_icon="lockbox.png",
     fap_category="Tools",
     fap_description="Offline authenticator for time-based one-time passwords.",
     fap_author="LazyCodez",
