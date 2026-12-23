@@ -11,8 +11,8 @@ LOCKBOX brings time-based one-time passwords (TOTP) and USB FIDO authentication 
 > [!IMPORTANT]
 > LOCKBOX is a community project and has not had an independent security audit. It is not a replacement for a dedicated, audited password manager or security key. Keep recovery codes and another sign-in method for important accounts.
 
-> [!NOTE]
-> U2F now runs as a separate **LOCKBOX U2F** app so its FIDO implementation is not loaded into the password manager during normal use. Install both FAP files from the same build. USB typing still requires a connected USB data cable.
+> [!WARNING]
+> **Disconnect the Flipper Zero from your PC before opening LOCKBOX.** LOCKBOX can run out of RAM and fail to start if the USB cable is connected when the app launches. Unplug the cable, open LOCKBOX, and only reconnect when the app has loaded. This is a current workaround for the USB-connected startup issue.
 
 ## Features
 
@@ -162,10 +162,10 @@ git submodule update --init --recursive
 ```bash
 python -m pip install --upgrade ufbt
 ufbt update --index-url=https://up.unleashedflip.com/directory.json --channel=dev
-ufbt fap_lockbox fap_lockbox_u2f
+ufbt
 ```
 
-The two generated packages are `lockbox.fap` and `lockbox_u2f.fap`. Install both into `/apps/Tools/`. The repository's CI workflow uploads them together as the `Lockbox-FAPs` Actions artifact.
+The generated application package is placed in the build output directory configured by uFBT (the repository's CI workflow uploads the built FAP as an Actions artifact).
 
 For a reproducible build, use the same Unleashed SDK channel and pinned submodule revision as the project workflow.
 
