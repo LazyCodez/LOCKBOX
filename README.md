@@ -2,11 +2,11 @@
 
 A standalone Flipper Zero authenticator app targeting **Unleashed firmware**.
 
-> **Status: early development.** This repository currently contains the application scaffold and automated Unleashed build workflow. TOTP storage/generation and U2F integration are not implemented yet. Do not use this prototype to protect accounts.
+> **Status: early development.** The RFC 6238 TOTP calculation core and RFC 4648 Base32 decoder have been added, but they are not yet connected to the Flipper interface or persistent account storage. Do not use this prototype to protect accounts.
 
 ## Planned features
 
-- TOTP (RFC 6238): six-digit time-based codes with a live countdown.
+- TOTP (RFC 6238): six-digit SHA-1 codes with a 30-second period. The calculation core is implemented; UI integration and live countdown remain in progress.
 - Multiple authenticator entries.
 - Manual secret entry, with QR import considered for a later release.
 - Local-only operation: code generation must not require a network connection.
