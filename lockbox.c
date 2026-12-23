@@ -360,6 +360,22 @@ static void status_show(LockboxApp* app,const char* title,const char* message) {
 
 static void code_refresh(LockboxApp* app);
 
+/* Map characters for a UK Windows keyboard. The firmware's
+ * HID_ASCII_TO_KEY table assumes a US layout, where shifted 3 is '#'.
+ * On UK layouts shifted 3 is '£'; '#' is the dedicated HID usage 0x32. */
+static uint16_t lockbox_uk_ascii_to_key(char ch) {
+    switch(ch) {
+    case '#': return 0x32; /* Non-US hash/tilde key, unshifted on UK layout */
+    case '~': return 0x32 | KEY_MOD_LEFT_SHIFT;
+    case '"': return HID_KEYBOARD_2 | KEY_MOD_LEFT_SHIFT;
+    case '@': return HID_KEYBOARD_APOSTROPHE | KEY_MOD_LEFT_SHIFT;
+    case '\\': return 0x64; /* Non-US backslash key */
+    case '|': return 0x64 | KEY_MOD_LEFT_SHIFT;
+    case '\\'': return HID_KEYBOARD_APOSTROPHE;
+    default: return HID_ASCII_TO_KEY(ch);
+    }
+}
+
 static bool type_text_over_usb(const char* value) {
     FuriHalUsbHidConfig config = {
         .vid = 0x046D, .pid = 0xC529,
@@ -370,7 +386,7 @@ static bool type_text_over_usb(const char* value) {
     bool typed=furi_hal_hid_is_connected();
     if(typed) {
         for(const char* p=value; *p; p++) {
-            uint16_t key=HID_ASCII_TO_KEY(*p);
+            uint16_t key=lockbox_uk_ascii_to_key(*p);
             if(key==HID_KEYBOARD_NONE) { typed=false; continue; }
             if(!furi_hal_hid_kb_press(key)) { typed=false; break; }
             furi_delay_ms(12);
