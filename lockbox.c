@@ -54,183 +54,6 @@ typedef struct {
 static void menu_rebuild(LockboxApp* app);
 static void show_code(LockboxApp* app, size_t index);
 static void secret_done(void* context);
-static void prompt_password(LockboxApp* app, GateMode mode, const char* title);
-static bool save_accounts(LockboxApp* app);
-
-static bool account_valid(const char* secret) {
-    uint8_t decoded[40]; size_t n=0;
-    bool ok=lockbox_base32_decode(secret,decoded,sizeof(decoded),&n);
-    memset(decoded,0,sizeof(decoded));
-    return ok;
-}
-
-static bool parse_accounts(LockboxApp* app, const char* plain, size_t length) {
-    app->count=0;
-    size_t used=0;
-    char line[LABEL_LEN+SECRET_LEN+2];
-    for(size_t i=0;i<=length;i++) {
-        char ch=(i==length)?'\n':plain[i];
-        if(ch=='\n') {
-            line[used]='\0';
-            char* sep=strchr(line,'|');
-            if(sep && app->count<MAX_ACCOUNTS) {
-                *sep++='\0';
-                if(strlen(line)<LABEL_LEN && strlen(sep)<SECRET_LEN && account_valid(sep)) {
-                    strlcpy(app->accounts[app->count].label,line,LABEL_LEN);
-                    strlcpy(app->accounts[app->count].secret,sep,SECRET_LEN);
-                    app->count++;
-                }
-            }
-            used=0;
-        } else if(ch!='\r' && used<sizeof(line)-1) {
-            line[used++]=ch;
-        } else if(ch!='\r') {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool load_legacy_accounts(LockboxApp* app) {
-    if(!storage_file_exists(app->storage,LEGACY_FILE)) return true;
-    File* file=storage_file_alloc(app->storage);
-    bool ok=storage_file_open(file,LEGACY_FILE,FSAM_READ,FSOM_OPEN_EXISTING);
-    char plain[PLAIN_MAX+1];
-    size_t length=0;
-    if(ok) {
-        while(length<PLAIN_MAX && !storage_file_eof(file)) {
-            size_t n=storage_file_read(file,plain+length,PLAIN_MAX-length);
-            if(!n) break;
-            length+=n;
-        }
-        ok=storage_file_eof(file) && parse_accounts(app,plain,length);
-    }
-    storage_file_close(file);
-    storage_file_free(file);
-    memset(plain,0,sizeof(plain));
-    return ok;
-}
-
-static bool save_accounts(LockboxApp* app) {
-    uint8_t plain[PLAIN_MAX];
-    size_t length=0;
-    memset(plain,0,sizeof(plain));
-    for(size_t i=0;i<app->count;i++) {
-        size_t a=strlen(app->accounts[i].label);
-        size_t b=strlen(app->accounts[i].secret);
-        if(length+a+b+2>sizeof(plain)) { memset(plain,0,sizeof(plain)); return false; }
-        memcpy(plain+length,app->accounts[i].label,a); length+=a;
-        plain[length++]='|';
-        memcpy(plain+length,app->accounts[i].secret,b); length+=b;
-        plain[length++]='\\n';
-    }
-
-    uint8_t blob[BLOB_MAX];
-    memset(blob,0,sizeof(blob));
-    memcpy(blob,FORMAT_MAGIC,7);
-    memcpy(blob+7,app->blob+7,LOCKBOX_SALT_SIZE);
-    lockbox_random(blob+23,LOCKBOX_NONCE_SIZE);
-    blob[51]=(uint8_t)(length>>8);
-    blob[52]=(uint8_t)length;
-    bool encrypted=lockbox_encrypt(app->key,blob+23,plain,blob+53,length,blob+35);
-    if(!encrypted) {
-        memset(plain,0,sizeof(plain)); memset(blob,0,sizeof(blob)); return false;
-    }
-
-    storage_common_mkdir(app->storage,DATA_DIR);
-    File* file=storage_file_alloc(app->storage);
-    bool ok=storage_file_open(file,TEMP_FILE,FSAM_WRITE,FSOM_CREATE_ALWAYS);
-    if(ok) {
-        size_t total=53+length;
-        ok=storage_file_write(file,blob,total)==total && storage_file_sync(file);
-    }
-    storage_file_close(file);
-    storage_file_free(file);
-    if(ok) ok=storage_common_rename(app->storage,TEMP_FILE,ENCRYPTED_FILE)==FSE_OK;
-    if(ok && storage_file_exists(app->storage,LEGACY_FILE))
-        storage_common_remove(app->storage,LEGACY_FILE);
-
-    if(ok) {
-        memcpy(app->blob,blob,53);
-        app->blob_length=53+length;
-    }
-    memset(plain,0,sizeof(plain)); memset(blob,0,sizeof(blob));
-    return ok;
-}
-
-static bool load_encrypted(LockboxApp* app) {
-    File* file=storage_file_alloc(app->storage);
-    bool ok=storage_file_open(file,ENCRYPTED_FILE,FSAM_READ,FSOM_OPEN_EXISTING);
-    uint64_t size=ok?storage_file_size(file):0;
-    if(!ok || size<BLOB_HEADER-1 || size>BLOB_MAX-1) ok=false;
-    if(ok) {
-        app->blob_length=storage_file_read(file,app->blob,(size_t)size);
-        ok=app->blob_length==(size_t)size &&
-           memcmp(app->blob,FORMAT_MAGIC,7)==0;
-    }
-    storage_file_close(file);
-    storage_file_free(file);
-    return ok;
-}
-
-static bool decrypt_accounts(LockboxApp* app) {
-    if(app->blob_length<53) return false;
-    size_t length=((size_t)app->blob[51]<<8)|app->blob[52];
-    if(length>PLAIN_MAX || app->blob_length!=53+length) return false;
-    uint8_t plain[PLAIN_MAX+1];
-    memset(plain,0,sizeof(plain));
-    bool ok=lockbox_decrypt(
-        app->key,app->blob+23,app->blob+53,plain,length,app->blob+35);
-    if(ok) ok=parse_accounts(app,(const char*)plain,length);
-    memset(plain,0,sizeof(plain));
-    return ok;
-}
-
-static void status_show(LockboxApp* app,const char* title,const char* message) {
-    widget_reset(app->status_view);
-    widget_add_string_element(app->status_view,64,16,AlignCenter,AlignCenter,FontPrimary,title);
-    widget_add_string_element(app->status_view,64,34,AlignCenter,AlignCenter,FontSecondary,message);
-    widget_add_string_element(app->status_view,64,56,AlignCenter,AlignCenter,FontSecondary,"Back to continue");
-    view_dispatcher_switch_to_view(app->dispatcher,VIEW_STATUS);
-}
-
-static void code_refresh(LockboxApp* app) {
-    if(!app->showing_code || app->selected>=app->count) return;
-    uint8_t decoded[40]; size_t decoded_length=0; char code[7]="------";
-    if(lockbox_base32_decode(app->accounts[app->selected].secret,decoded,sizeof(decoded),&decoded_length))
-        lockbox_totp_generate(decoded,decoded_length,furi_hal_rtc_get_timestamp(),code);
-    memset(decoded,0,sizeof(decoded));
-    widget_reset(app->code_view);
-    widget_add_string_element(app->code_view,64,10,AlignCenter,AlignBottom,FontPrimary,app->accounts[app->selected].label);
-    widget_add_string_element(app->code_view,64,34,AlignCenter,AlignCenter,FontBigNumbers,code);
-    uint32_t now=furi_hal_rtc_get_timestamp();
-    char timer[24]; snprintf(timer,sizeof(timer),"Refresh in %lu s",(unsigned long)(30U-(now%30U)));
-    widget_add_string_element(app->code_view,64,55,AlignCenter,AlignCenter,FontSecondary,timer);
-}
-
-static void tick_callback(void* context) {
-    LockboxApp* app=context;
-    if(app->showing_code) code_refresh(app);
-}
-
-static bool navigation_callback(void* context) {
-    LockboxApp* app=context;
-    if(app->showing_code) app->showing_code=false;
-    view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
-    return true;
-}
-
-static void prompt_password(LockboxApp* app,GateMode mode,const char* title) {
-    app->gate_mode=mode;
-    memset(app->password,0,sizeof(app->password));
-    text_input_reset(app->text_input);
-    text_input_set_header_text(app->text_input,title);
-    text_input_set_minimum_length(app->text_input,8);
-    text_input_set_result_callback(app->text_input,
-        mode==GateUnlock?NULL:NULL,app,app->password,sizeof(app->password),true);
-    view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
-}
-
 static void unlock_done(void* context);
 static void create_done(void* context);
 static void confirm_done(void* context);
@@ -308,11 +131,15 @@ static void secret_done(void* context) {
         strlcpy(app->accounts[app->count].label,app->label_buffer,LABEL_LEN);
         strlcpy(app->accounts[app->count].secret,app->secret_buffer,SECRET_LEN);
         app->count++;
-        if(!save_accounts(app)) status_show(app,"LOCKBOX","Could not save encrypted data");
+            if(!save_accounts(app)) {
+            memset(app->secret_buffer,0,sizeof(app->secret_buffer));
+            status_show(app,"LOCKBOX","Could not save encrypted data");
+            return;
+        }
     }
     memset(app->secret_buffer,0,sizeof(app->secret_buffer));
     menu_rebuild(app);
-    if(app->dispatcher) view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
+    view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
 }
 
 static void menu_callback(void* context,InputType type,uint32_t index) {
