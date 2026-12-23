@@ -38,7 +38,7 @@ int32_t lockbox_app(void* p) {
     view_port_input_callback_set(view_port, lockbox_input_callback, &app);
 
     Gui* gui = furi_record_open(RECORD_GUI);
-    gui_add_view_port(gui, view_port, GuiLayer fullscreen);
+    gui_add_view_port(gui, view_port, GuiLayerFullscreen);
 
     while(app.running) {
         InputEvent event;
