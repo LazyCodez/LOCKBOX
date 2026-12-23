@@ -9,6 +9,3 @@ bool lockbox_base32_decode(const char* input, uint8_t* output, size_t output_cap
 
 /* Generate an RFC 6238 TOTP code (SHA-1, 6 digits, 30-second period). */
 bool lockbox_totp_generate(const uint8_t* key, size_t key_length, uint64_t unix_time, char output[7]);
-
-/* Run built-in Base32 and RFC 6238 SHA-1 known-answer tests. */
-bool lockbox_totp_self_test(void);
