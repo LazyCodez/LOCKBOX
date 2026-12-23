@@ -63,7 +63,8 @@ typedef struct {
     bool password_revealed;
     char password[PASSWORD_LEN], first_password[PASSWORD_LEN];
     uint8_t key[LOCKBOX_KEY_SIZE];
-    uint8_t blob[BLOB_MAX];
+    uint8_t salt[LOCKBOX_SALT_SIZE];
+    uint8_t* blob;
     size_t blob_length;
     bool showing_code;
     bool launch_u2f;
@@ -168,7 +169,7 @@ static bool save_accounts(LockboxApp* app) {
     }
     uint8_t blob[BLOB_MAX]; memset(blob,0,sizeof(blob));
     memcpy(blob,FORMAT_MAGIC,7);
-    memcpy(blob+7,app->blob+7,LOCKBOX_SALT_SIZE);
+    memcpy(blob+7,app->salt,LOCKBOX_SALT_SIZE);
     lockbox_random(blob+23,LOCKBOX_NONCE_SIZE);
     blob[51]=(uint8_t)(length>>8); blob[52]=(uint8_t)length;
     bool encrypted=lockbox_encrypt(app->key,blob+23,plain,blob+53,length,blob+35);
@@ -185,7 +186,7 @@ static bool save_accounts(LockboxApp* app) {
     if(ok) ok=storage_common_rename(app->storage,TEMP_FILE,ENCRYPTED_FILE)==FSE_OK;
     if(ok && storage_file_exists(app->storage,LEGACY_FILE))
         storage_common_remove(app->storage,LEGACY_FILE);
-    if(ok) { memcpy(app->blob,blob,53); app->blob_length=53+length; }
+    if(ok) { memcpy(app->salt,blob+7,LOCKBOX_SALT_SIZE); }
     memset(plain,0,sizeof(plain)); memset(blob,0,sizeof(blob));
     return ok;
 }
@@ -196,8 +197,20 @@ static bool load_encrypted(LockboxApp* app) {
     uint64_t size=ok?storage_file_size(file):0;
     if(!ok || size<53 || size>BLOB_MAX) ok=false;
     if(ok) {
-        app->blob_length=storage_file_read(file,app->blob,(size_t)size);
-        ok=app->blob_length==(size_t)size && memcmp(app->blob,FORMAT_MAGIC,7)==0;
+        uint8_t* loaded_blob=malloc((size_t)size);
+        if(!loaded_blob) ok=false;
+        else {
+            app->blob_length=storage_file_read(file,loaded_blob,(size_t)size);
+            ok=app->blob_length==(size_t)size && memcmp(loaded_blob,FORMAT_MAGIC,7)==0;
+            if(ok) {
+                if(app->blob) { memset(app->blob,0,app->blob_length); free(app->blob); }
+                app->blob=loaded_blob;
+                memcpy(app->salt,app->blob+7,LOCKBOX_SALT_SIZE);
+            } else {
+                memset(loaded_blob,0,(size_t)size);
+                free(loaded_blob);
+            }
+        }
     }
     storage_file_close(file); storage_file_free(file);
     return ok;
@@ -324,7 +337,7 @@ static void set_password_callback(LockboxApp* app,TextInputCallback callback,con
 
 static void unlock_done(void* context) {
     LockboxApp* app=context;
-    if(!lockbox_derive_key(app->password,strlen(app->password),app->blob+7,app->key) ||
+    if(!lockbox_derive_key(app->password,strlen(app->password),app->salt,app->key) ||
        !decrypt_accounts(app)) {
         memset(app->key,0,sizeof(app->key));
         memset(app->password,0,sizeof(app->password));
@@ -350,7 +363,7 @@ static void confirm_done(void* context) {
     memset(app->password,0,sizeof(app->password));
     if(!derived) { status_show(app,"LOCKBOX","Could not create key"); return; }
     /* Store the new salt in the in-memory header; save_accounts generates a fresh salt below. */
-    memcpy(app->blob+7,salt,sizeof(salt));
+    memcpy(app->salt,salt,sizeof(salt));
     memset(salt,0,sizeof(salt));
     if(!save_accounts(app)) {
         memset(app->key,0,sizeof(app->key));
@@ -580,6 +593,7 @@ int32_t lockbox_app(void* p) {
         lockbox_ui_deinit(app);
         memset(app, 0, sizeof(LockboxApp));
         furi_record_close(RECORD_STORAGE);
+        if(app->blob) { memset(app->blob,0,app->blob_length); free(app->blob); }
         free(app);
 
         /* Run the real USB HID FIDO/U2F implementation inside this FAP. */
@@ -600,6 +614,7 @@ int32_t lockbox_app(void* p) {
 
     lockbox_ui_deinit(app);
     furi_record_close(RECORD_STORAGE);
+    if(app->blob) { memset(app->blob,0,app->blob_length); free(app->blob); }
     memset(app, 0, sizeof(LockboxApp));
     free(app);
     return 0;
