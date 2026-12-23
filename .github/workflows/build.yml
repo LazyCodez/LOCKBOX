@@ -20,12 +20,14 @@ jobs:
           python3 -m pip install --upgrade ufbt
           ufbt update --index-url=https://up.unleashedflip.com/directory.json --channel=dev
 
-      - name: Build FAP
-        run: ufbt
+      - name: Build LOCKBOX and standalone U2F FAPs
+        run: ufbt fap_lockbox fap_lockbox_u2f
 
       - name: Upload FAP
         uses: actions/upload-artifact@v4
         with:
-          name: Lockbox-FAP
-          path: dist/*.fap
+          name: Lockbox-FAPs
+          path: |
+            dist/lockbox.fap
+            dist/lockbox_u2f.fap
           if-no-files-found: error
