@@ -9,6 +9,22 @@ App(
     fap_description="Encrypted TOTP authenticator and USB U2F security key.",
     fap_author="LazyCodez",
     fap_weburl="https://github.com/LazyCodez/LOCKBOX",
+    requires=["gui", "storage", "notification", "loader"],
+,
+)
+
+App(
+    appid="lockbox_u2f",
+    name="LOCKBOX U2F",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="zerofido_main",
+    sources=[],
+    stack_size=16 * 1024,
+    fap_version=(1, 0),
+    fap_category="Tools",
+    fap_description="Standalone U2F security key component for LOCKBOX.",
+    fap_author="LazyCodez",
+    fap_weburl="https://github.com/LazyCodez/LOCKBOX",
     requires=["gui", "storage", "notification"],
     fap_private_libs=[
         Lib(
@@ -85,5 +101,5 @@ App(
                 "ZF_PACKED_ATTESTATION=1",
             ],
         ),
-    ],
+    ]
 )
