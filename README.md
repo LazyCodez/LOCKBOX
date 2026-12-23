@@ -75,6 +75,8 @@ The main menu offers three entry types:
 
 Open any entry to see its details in one place. Passwords are hidden by default and can be revealed with the on-screen control. Entries with a TOTP secret also show the current six-digit code and its refresh timer. Long-press an entry in the main list to delete it.
 
+The on-device entry keyboard includes a dedicated symbols page, including apostrophe (`'`), quotation marks, punctuation and common password symbols. Use `#` to switch between letters/numbers and symbols, `_` to insert a space, `<` to delete, and `>` to save. Hold OK to toggle uppercase/lowercase.
+
 ### Type credentials over USB
 
 On an entry with saved credentials, use **Type user** or **Type pass** to send that field as USB keyboard input. LOCKBOX does not type automatically when an entry is opened.
