@@ -178,7 +178,7 @@ static bool keyboard_input(InputEvent* event,void* context) {
                     keyboard_insert(m,' ');
                 } else if(key==KB_DELETE) {
                     size_t n=strlen(m->buffer);
-                    if(n) m->buffer[n-1]='\\0';
+                    if(n) m->buffer[n-1]='\0';
                     m->clear_on_first=false;
                 } else if(key==KB_SAVE) {
                     if(m->callback && strlen(m->buffer)>=m->minimum_length) {
