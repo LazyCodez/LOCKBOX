@@ -9,5 +9,4 @@ App(
     fap_description="Offline authenticator for time-based one-time passwords.",
     fap_author="LazyCodez",
     fap_weburl="https://github.com/LazyCodez/LOCKBOX",
-    fap_version_string="0.1.0",
 )
