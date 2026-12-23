@@ -2,7 +2,7 @@
 
 A standalone Flipper Zero authenticator app targeting **Unleashed firmware**.
 
-> **Status: early development.** The RFC 6238 TOTP calculation core and RFC 4648 Base32 decoder have been added, but they are not yet connected to the Flipper interface or persistent account storage. Do not use this prototype to protect accounts.
+> **Status: early development.** The app now includes manual account entry, six-digit TOTP display, automatic 30-second refresh, and SD-card persistence. Account secrets are currently stored as plaintext on the SD card. Do not use this prototype for important accounts until encrypted storage and device testing are complete.
 
 ## Planned features
 
