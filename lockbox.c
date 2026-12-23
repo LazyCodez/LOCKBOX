@@ -591,9 +591,9 @@ int32_t lockbox_app(void* p) {
          */
         app->launch_u2f = false;
         lockbox_ui_deinit(app);
+        if(app->blob) { memset(app->blob,0,app->blob_length); free(app->blob); }
         memset(app, 0, sizeof(LockboxApp));
         furi_record_close(RECORD_STORAGE);
-        if(app->blob) { memset(app->blob,0,app->blob_length); free(app->blob); }
         free(app);
 
         /* Run the real USB HID FIDO/U2F implementation inside this FAP. */
