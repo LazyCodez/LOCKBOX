@@ -222,6 +222,8 @@ static void status_show(LockboxApp* app,const char* title,const char* message) {
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_STATUS);
 }
 
+static void code_refresh(LockboxApp* app);
+
 static bool type_text_over_usb(const char* value) {
     FuriHalUsbHidConfig config = {
         .vid = 0x046D, .pid = 0xC529,
