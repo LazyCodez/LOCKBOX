@@ -48,6 +48,8 @@ static bool lockbox_hid_type_text(const char* text) {
 
 #define MAX_ACCOUNTS 12
 #define LABEL_LEN 25
+#define USERNAME_LEN 49
+#define SAVED_PASSWORD_LEN 65
 #define SECRET_LEN 65
 #define DATA_DIR "/ext/apps_data/lockbox"
 #define LEGACY_FILE DATA_DIR "/accounts.txt"
@@ -60,12 +62,12 @@ static bool lockbox_hid_type_text(const char* text) {
 #define MENU_ADD 0
 #define MENU_U2F 1
 #define PASSWORD_LEN 32
-#define PLAIN_MAX (MAX_ACCOUNTS * (LABEL_LEN + SECRET_LEN + 2))
+#define PLAIN_MAX (MAX_ACCOUNTS * (LABEL_LEN + USERNAME_LEN + SAVED_PASSWORD_LEN + SECRET_LEN + 4))
 #define BLOB_HEADER 53
 #define BLOB_MAX (BLOB_HEADER + PLAIN_MAX)
 #define FORMAT_MAGIC "LOCKBX1"
 
-typedef struct { char label[LABEL_LEN]; char secret[SECRET_LEN]; } Account;
+typedef struct { char label[LABEL_LEN]; char username[USERNAME_LEN]; char saved_password[SAVED_PASSWORD_LEN]; char secret[SECRET_LEN]; } Account;
 typedef enum { GateUnlock, GateCreate, GateConfirm } GateMode;
 typedef struct {
     ViewDispatcher* dispatcher;
@@ -105,18 +107,39 @@ static bool account_valid(const char* secret) {
 static bool parse_accounts(LockboxApp* app,const char* plain,size_t length) {
     app->count=0;
     size_t used=0;
-    char line[LABEL_LEN+SECRET_LEN+2];
+    char line[LABEL_LEN+USERNAME_LEN+SAVED_PASSWORD_LEN+SECRET_LEN+4];
     for(size_t i=0;i<=length;i++) {
         char ch=(i==length)?'\n':plain[i];
         if(ch=='\n') {
             line[used]='\0';
-            char* sep=strchr(line,'|');
-            if(sep && app->count<MAX_ACCOUNTS) {
-                *sep++='\0';
-                if(strlen(line)<LABEL_LEN && strlen(sep)<SECRET_LEN && account_valid(sep)) {
-                    strlcpy(app->accounts[app->count].label,line,LABEL_LEN);
-                    strlcpy(app->accounts[app->count].secret,sep,SECRET_LEN);
-                    app->count++;
+            char* fields[4]={0};
+            size_t field_count=1;
+            fields[0]=line;
+            for(char* p=line;*p;p++) {
+                if(*p=='|') {
+                    *p='\0';
+                    if(field_count<4) fields[field_count++]=p+1;
+                    else { field_count=0; break; }
+                }
+            }
+            if(field_count==2 && app->count<MAX_ACCOUNTS) {
+                /* Legacy label|secret records remain readable. */
+                if(strlen(fields[0])<LABEL_LEN && strlen(fields[1])<SECRET_LEN && account_valid(fields[1])) {
+                    Account* a=&app->accounts[app->count++];
+                    strlcpy(a->label,fields[0],LABEL_LEN);
+                    strlcpy(a->secret,fields[1],SECRET_LEN);
+                }
+            } else if(field_count==4 && app->count<MAX_ACCOUNTS) {
+                bool has_password=fields[2][0]!='\0';
+                bool has_totp=fields[3][0]!='\0';
+                if(strlen(fields[0])<LABEL_LEN && strlen(fields[1])<USERNAME_LEN &&
+                   strlen(fields[2])<SAVED_PASSWORD_LEN && strlen(fields[3])<SECRET_LEN &&
+                   (has_password || has_totp) && (!has_totp || account_valid(fields[3]))) {
+                    Account* a=&app->accounts[app->count++];
+                    strlcpy(a->label,fields[0],LABEL_LEN);
+                    strlcpy(a->username,fields[1],USERNAME_LEN);
+                    strlcpy(a->saved_password,fields[2],SAVED_PASSWORD_LEN);
+                    strlcpy(a->secret,fields[3],SECRET_LEN);
                 }
             }
             used=0;
@@ -149,11 +172,14 @@ static bool save_accounts(LockboxApp* app) {
     uint8_t plain[PLAIN_MAX]; size_t length=0;
     memset(plain,0,sizeof(plain));
     for(size_t i=0;i<app->count;i++) {
-        size_t a=strlen(app->accounts[i].label), b=strlen(app->accounts[i].secret);
-        if(length+a+b+2>sizeof(plain)) { memset(plain,0,sizeof(plain)); return false; }
-        memcpy(plain+length,app->accounts[i].label,a); length+=a;
-        plain[length++]='|';
-        memcpy(plain+length,app->accounts[i].secret,b); length+=b;
+        Account* a=&app->accounts[i];
+        const char* fields[4]={a->label,a->username,a->saved_password,a->secret};
+        for(size_t j=0;j<4;j++) {
+            size_t n=strlen(fields[j]);
+            if(length+n+2>sizeof(plain)) { memset(plain,0,sizeof(plain)); return false; }
+            memcpy(plain+length,fields[j],n); length+=n;
+            if(j<3) plain[length++]='|';
+        }
         plain[length++]='\n';
     }
     uint8_t blob[BLOB_MAX]; memset(blob,0,sizeof(blob));
