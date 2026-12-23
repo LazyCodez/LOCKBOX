@@ -371,7 +371,7 @@ static uint16_t lockbox_uk_ascii_to_key(char ch) {
     case '@': return HID_KEYBOARD_APOSTROPHE | KEY_MOD_LEFT_SHIFT;
     case '\\': return 0x64; /* Non-US backslash key */
     case '|': return 0x64 | KEY_MOD_LEFT_SHIFT;
-    case '\\'': return HID_KEYBOARD_APOSTROPHE;
+    case '\'': return HID_KEYBOARD_APOSTROPHE;
     default: return HID_ASCII_TO_KEY(ch);
     }
 }
