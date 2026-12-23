@@ -38,7 +38,6 @@ extern int32_t zerofido_main(void* p);
 #define MENU_ADD_PASSWORD 1
 #define MENU_ADD_COMBO 2
 #define MENU_U2F 3
-#define MENU_TOTP_TEST 4
 #define ENTRY_TOTP 0
 #define ENTRY_PASSWORD 1
 #define ENTRY_COMBO 2
@@ -141,39 +140,83 @@ static void keyboard_draw(Canvas* c,void* model) {
  canvas_set_color(c,ColorBlack);
 }
 static bool keyboard_input(InputEvent* event,void* context) {
- LockboxKeyboard* keyboard=context;
- View* view=keyboard->view;
- LockboxKeyboardModel* m=view_get_model(view);
- if(event->type==InputTypeShort){
-  switch(event->key){
-  case InputKeyUp:if(m->row>0)m->row--;break;
-  case InputKeyDown:if(m->row<3)m->row++;break;
-  case InputKeyLeft:m->column=m->column==0?9:m->column-1;break;
-  case InputKeyRight:m->column=(m->column+1)%10;break;
-  case InputKeyOk:{
-   char key=keyboard_key_at(m,m->row,m->column);
-   if(key==KB_PAGE){m->symbols=!m->symbols;m->uppercase=false;}
-   else if(key==KB_SPACE)keyboard_insert(m,' ');
-   else if(key==KB_DELETE){size_t n=strlen(m->buffer);if(n)m->buffer[n-1]='\0';m->clear_on_first=false;}
-   else if(key==KB_SAVE){if(m->callback&&strlen(m->buffer)>=m->minimum_length)m->callback(m->callback_context);}
-   else keyboard_insert(m,m->uppercase?(char)toupper((unsigned char)key):key);
-   break;
-  }
-  case InputKeyBack:view_commit_model(view,true);return false;
-  default:break;
-  }
-  view_commit_model(view,true);
- }else if(event->type==InputTypeLong&&event->key==InputKeyOk){m->uppercase=!m->uppercase;view_commit_model(view,true);}
- else if(event->type==InputTypeLong&&event->key==InputKeyLeft){m->symbols=!m->symbols;m->uppercase=false;view_commit_model(view,true);}
- else if(event->type==InputTypeLong&&event->key==InputKeyBack){if(m->buffer)memset(m->buffer,0,m->buffer_size);m->clear_on_first=false;view_commit_model(view,true);}
- else if(event->type==InputTypeRepeat){
-  switch(event->key){case InputKeyUp:if(m->row>0)m->row--;break;case InputKeyDown:if(m->row<3)m->row++;break;case InputKeyLeft:m->column=m->column==0?9:m->column-1;break;case InputKeyRight:m->column=(m->column+1)%10;break;default:break;}
-  view_commit_model(view,true);
- }else{
-  /* Release the locking model for unused press/release events too. */
-  view_commit_model(view,false);
- }
- return true;
+    LockboxKeyboard* keyboard=context;
+    View* view=keyboard->view;
+    LockboxKeyboardCallback submit_callback=NULL;
+    void* submit_context=NULL;
+    bool handled=true;
+    bool redraw=false;
+    bool submit=false;
+
+    LockboxKeyboardModel* m=view_get_model(view);
+    if(event->type==InputTypeShort || event->type==InputTypeRepeat) {
+        switch(event->key) {
+        case InputKeyUp:
+            if(m->row>0) m->row--;
+            redraw=true;
+            break;
+        case InputKeyDown:
+            if(m->row<3) m->row++;
+            redraw=true;
+            break;
+        case InputKeyLeft:
+            m->column=m->column==0?9:m->column-1;
+            redraw=true;
+            break;
+        case InputKeyRight:
+            m->column=(m->column+1)%10;
+            redraw=true;
+            break;
+        case InputKeyOk:
+            if(event->type==InputTypeRepeat) break;
+            {
+                char key=keyboard_key_at(m,m->row,m->column);
+                if(key==KB_PAGE) {
+                    m->symbols=!m->symbols;
+                    m->uppercase=false;
+                } else if(key==KB_SPACE) {
+                    keyboard_insert(m,' ');
+                } else if(key==KB_DELETE) {
+                    size_t n=strlen(m->buffer);
+                    if(n) m->buffer[n-1]='\\0';
+                    m->clear_on_first=false;
+                } else if(key==KB_SAVE) {
+                    if(m->callback && strlen(m->buffer)>=m->minimum_length) {
+                        submit_callback=m->callback;
+                        submit_context=m->callback_context;
+                        submit=true;
+                    }
+                } else {
+                    keyboard_insert(m,m->uppercase?(char)toupper((unsigned char)key):key);
+                }
+            }
+            redraw=true;
+            break;
+        case InputKeyBack:
+            handled=false;
+            break;
+        default:
+            break;
+        }
+    } else if(event->type==InputTypeLong) {
+        if(event->key==InputKeyOk) {
+            m->uppercase=!m->uppercase;
+            redraw=true;
+        } else if(event->key==InputKeyLeft) {
+            m->symbols=!m->symbols;
+            m->uppercase=false;
+            redraw=true;
+        } else if(event->key==InputKeyBack) {
+            if(m->buffer) memset(m->buffer,0,m->buffer_size);
+            m->clear_on_first=false;
+            redraw=true;
+        }
+    }
+
+    /* Always release the locking view model before changing views or invoking callbacks. */
+    view_commit_model(view,redraw);
+    if(submit && submit_callback) submit_callback(submit_context);
+    return handled;
 }
 static LockboxKeyboard* lockbox_keyboard_alloc(void){
  LockboxKeyboard* k=malloc(sizeof(LockboxKeyboard));furi_check(k);k->view=view_alloc();
@@ -624,12 +667,6 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         if(type==InputTypeShort) launch_u2f(app);
         return;
     }
-    if(index==MENU_TOTP_TEST) {
-        if(type==InputTypeShort)
-            status_show(app, "TOTP self-test",
-                        lockbox_totp_self_test() ? "PASS: Base32 + SHA-1" : "FAIL: check TOTP code");
-        return;
-    }
     if(index<=MENU_ADD_COMBO) {
         if(type!=InputTypeShort || app->count>=MAX_ACCOUNTS) return;
         app->entry_kind=(uint8_t)(index==MENU_ADD_TOTP?ENTRY_TOTP:(index==MENU_ADD_PASSWORD?ENTRY_PASSWORD:ENTRY_COMBO));
@@ -641,7 +678,7 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
         return;
     }
-    size_t account=index-5;
+    size_t account=index-4;
     if(account>=app->count) return;
     if(type==InputTypeLong) {
         for(size_t i=account;i+1<app->count;i++) app->accounts[i]=app->accounts[i+1];
@@ -658,7 +695,6 @@ static void menu_rebuild(LockboxApp* app) {
     submenu_add_item_ex(app->menu,"+ Add password",MENU_ADD_PASSWORD,menu_callback,app);
     submenu_add_item_ex(app->menu,"+ Add password + 2FA",MENU_ADD_COMBO,menu_callback,app);
     submenu_add_item_ex(app->menu,"U2F Security Key",MENU_U2F,menu_callback,app);
-    submenu_add_item_ex(app->menu,"TOTP self-test",MENU_TOTP_TEST,menu_callback,app);
     for(size_t i=0;i<app->count;i++)
         submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+5,menu_callback,app);
 }
