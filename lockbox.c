@@ -49,7 +49,7 @@ static bool account_valid(const char* secret) {
 static void save_accounts(LockboxApp* app) {
     storage_simply_mkdir(app->storage, DATA_DIR);
     File* file=storage_file_alloc(app->storage);
-    if(storage_file_open(file,DATA_FILE,FS_AccessModeWrite,FS_OpenModeCreateAlways)) {
+    if(storage_file_open(file,DATA_FILE,FSAM_WRITE,FSOM_CREATE_ALWAYS)) {
         for(size_t i=0;i<app->count;i++) {
             storage_file_write(file,app->accounts[i].label,strlen(app->accounts[i].label));
             storage_file_write(file,"|",1);
@@ -64,7 +64,7 @@ static void save_accounts(LockboxApp* app) {
 
 static void load_accounts(LockboxApp* app) {
     File* file=storage_file_alloc(app->storage);
-    if(storage_file_open(file,DATA_FILE,FS_AccessModeRead,FS_OpenModeOpenExisting)) {
+    if(storage_file_open(file,DATA_FILE,FSAM_READ,FSOM_OPEN_EXISTING)) {
         char line[LABEL_LEN+SECRET_LEN+4]; size_t used=0; uint8_t ch;
         while(app->count<MAX_ACCOUNTS && storage_file_read(file,&ch,1)==1) {
             if(ch=='\n' || used>=sizeof(line)-1) {
@@ -96,7 +96,7 @@ static void code_refresh(LockboxApp* app) {
     memset(key,0,sizeof(key));
     widget_reset(app->code_view);
     widget_add_string_element(app->code_view,64,12,AlignCenter,AlignBottom,FontPrimary,app->accounts[app->selected].label);
-    widget_add_string_element(app->code_view,64,39,AlignCenter,AlignCenter,FontBig,code);
+    widget_add_string_element(app->code_view,64,39,AlignCenter,AlignCenter,FontBigNumbers,code);
     uint32_t now=furi_hal_rtc_get_timestamp();
     char timer[24]; snprintf(timer,sizeof(timer),"Refresh in %lu s",(unsigned long)(30U-(now%30U)));
     widget_add_string_element(app->code_view,64,58,AlignCenter,AlignCenter,FontSecondary,timer);
