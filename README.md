@@ -11,6 +11,9 @@ LOCKBOX brings time-based one-time passwords (TOTP) and USB FIDO authentication 
 > [!IMPORTANT]
 > LOCKBOX is a community project and has not had an independent security audit. It is not a replacement for a dedicated, audited password manager or security key. Keep recovery codes and another sign-in method for important accounts.
 
+> [!WARNING]
+> **Disconnect the Flipper Zero from your PC before opening LOCKBOX.** LOCKBOX can run out of RAM and fail to start if the USB cable is connected when the app launches. Unplug the cable, open LOCKBOX, and only reconnect when the app has loaded. This is a current workaround for the USB-connected startup issue.
+
 ## Features
 
 | Feature | Details |
