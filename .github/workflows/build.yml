@@ -2,7 +2,7 @@ name: Build Lockbox
 
 on:
   push:
-    branches: [main, u2f-integration]
+    branches: [main, u2f-integration, password-manager]
   pull_request:
   workflow_dispatch:
 
