@@ -27,7 +27,7 @@
 #define MENU_ADD 0
 #define PASSWORD_LEN 32
 #define PLAIN_MAX (MAX_ACCOUNTS * (LABEL_LEN + SECRET_LEN + 2))
-#define BLOB_HEADER 54
+#define BLOB_HEADER 53
 #define BLOB_MAX (BLOB_HEADER + PLAIN_MAX)
 #define FORMAT_MAGIC "LOCKBX1"
 
@@ -122,39 +122,27 @@ static bool save_accounts(LockboxApp* app) {
         memcpy(plain+length,app->accounts[i].label,a); length+=a;
         plain[length++]='|';
         memcpy(plain+length,app->accounts[i].secret,b); length+=b;
-        plain[length++]='\n';
+        plain[length++]='\\n';
     }
 
     uint8_t blob[BLOB_MAX];
     memset(blob,0,sizeof(blob));
     memcpy(blob,FORMAT_MAGIC,7);
-    memcpy(blob+7,app->blob+7,0); /* Header is assembled explicitly below. */
-    lockbox_random(blob+7,LOCKBOX_SALT_SIZE);
+    memcpy(blob+7,app->blob+7,LOCKBOX_SALT_SIZE);
     lockbox_random(blob+23,LOCKBOX_NONCE_SIZE);
-    blob[35]=0; blob[36]=0;
-    blob[37]=(uint8_t)(length>>8); blob[38]=(uint8_t)length;
-    if(!lockbox_encrypt(app->key,blob+23,plain,blob+BLOB_HEADER,length,blob+39)) {
+    blob[51]=(uint8_t)(length>>8);
+    blob[52]=(uint8_t)length;
+    bool encrypted=lockbox_encrypt(app->key,blob+23,plain,blob+53,length,blob+35);
+    if(!encrypted) {
         memset(plain,0,sizeof(plain)); memset(blob,0,sizeof(blob)); return false;
     }
-    /* On-disk layout: magic[7], salt[16], nonce[12], tag[16], length[2], ciphertext. */
-    memmove(blob+7,blob+7,16);
-    memmove(blob+23,blob+23,12);
-    /* The tag and length are placed after the nonce; ciphertext follows the 53-byte header. */
-    uint8_t final_blob[BLOB_MAX];
-    memcpy(final_blob,blob,7);
-    memcpy(final_blob+7,blob+7,16);
-    memcpy(final_blob+23,blob+23,12);
-    memcpy(final_blob+35,blob+39,16);
-    final_blob[51]=(uint8_t)(length>>8);
-    final_blob[52]=(uint8_t)length;
-    memcpy(final_blob+53,blob+BLOB_HEADER,length);
 
     storage_common_mkdir(app->storage,DATA_DIR);
     File* file=storage_file_alloc(app->storage);
     bool ok=storage_file_open(file,TEMP_FILE,FSAM_WRITE,FSOM_CREATE_ALWAYS);
     if(ok) {
         size_t total=53+length;
-        ok=storage_file_write(file,final_blob,total)==total && storage_file_sync(file);
+        ok=storage_file_write(file,blob,total)==total && storage_file_sync(file);
     }
     storage_file_close(file);
     storage_file_free(file);
@@ -162,8 +150,11 @@ static bool save_accounts(LockboxApp* app) {
     if(ok && storage_file_exists(app->storage,LEGACY_FILE))
         storage_common_remove(app->storage,LEGACY_FILE);
 
+    if(ok) {
+        memcpy(app->blob,blob,53);
+        app->blob_length=53+length;
+    }
     memset(plain,0,sizeof(plain)); memset(blob,0,sizeof(blob));
-    memset(final_blob,0,sizeof(final_blob));
     return ok;
 }
 
