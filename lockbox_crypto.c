@@ -112,14 +112,6 @@ static void hmac_sha256_run(
     memset(inner,0,sizeof(inner));
 }
 
-static void hmac_sha256(
-    const uint8_t* key,size_t key_len,const uint8_t* data,size_t data_len,uint8_t out[32]) {
-    HmacSha256 h;
-    hmac_sha256_init(&h,key,key_len);
-    hmac_sha256_run(&h,data,data_len,out);
-    memset(&h,0,sizeof(h));
-}
-
 static void pbkdf2_block(
     const char* password,size_t password_len,const uint8_t* salt,size_t salt_len,
     uint32_t block_index,uint8_t out[32]) {
