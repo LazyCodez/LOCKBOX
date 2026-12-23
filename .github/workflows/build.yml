@@ -2,7 +2,7 @@ name: Build Lockbox
 
 on:
   push:
-    branches: [main]
+    branches: [main, u2f-integration]
   pull_request:
   workflow_dispatch:
 
@@ -12,6 +12,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Configure Unleashed SDK
         run: |
