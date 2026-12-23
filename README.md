@@ -36,11 +36,13 @@ py tools/qr_reader.py --camera 0
 
 Only standard TOTP QR codes using SHA-1, six digits, and a 30-second period are accepted. The decoded secret is printed in the terminal. Treat it like a password, avoid screenshots or recordings, and clear the terminal after entering it into LOCKBOX.
 
-## U2F
+## U2F security key
 
-Unleashed firmware already includes a separate **U2F** system app. It can act as a USB security key independently of LOCKBOX. Connect the Flipper by USB, open **Main Menu → U2F**, and follow the website's security-key setup flow.
+LOCKBOX includes a **U2F Security Key** menu shortcut. Selecting it hands off to the native U2F app supplied by Unleashed firmware, then queues LOCKBOX to reopen when the U2F app exits.
 
-U2F is not currently integrated into the LOCKBOX FAP. Keeping it in the firmware's dedicated U2F app avoids duplicating a security-sensitive protocol without a full implementation and test suite. The official Flipper documentation also recommends certified hardware-backed security keys for especially sensitive accounts.
+This uses the firmware's USB security-key implementation rather than duplicating the low-level USB HID and cryptographic protocol inside the authenticator FAP. U2F therefore requires the firmware's U2F app and its supporting files to be present on the Flipper. Connect the Flipper to the computer by USB, select **U2F Security Key** in LOCKBOX, and approve each sign-in request on the Flipper.
+
+This is a firmware-app handoff, not an independently implemented U2F stack inside LOCKBOX. The TOTP vault remains separate and PIN-protected.
 
 - [Flipper Zero U2F instructions](https://docs.flipper.net/zero/u2f)
 - [Unleashed app documentation](https://wiki.unleashedflip.com/apps/)
