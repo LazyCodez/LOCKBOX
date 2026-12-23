@@ -38,6 +38,7 @@ extern int32_t zerofido_main(void* p);
 #define MENU_ADD_PASSWORD 1
 #define MENU_ADD_COMBO 2
 #define MENU_U2F 3
+#define MENU_TOTP_TEST 4
 #define ENTRY_TOTP 0
 #define ENTRY_PASSWORD 1
 #define ENTRY_COMBO 2
@@ -623,6 +624,12 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         if(type==InputTypeShort) launch_u2f(app);
         return;
     }
+    if(index==MENU_TOTP_TEST) {
+        if(type==InputTypeShort)
+            status_show(app, "TOTP self-test",
+                        lockbox_totp_self_test() ? "PASS: Base32 + SHA-1" : "FAIL: check TOTP code");
+        return;
+    }
     if(index<=MENU_ADD_COMBO) {
         if(type!=InputTypeShort || app->count>=MAX_ACCOUNTS) return;
         app->entry_kind=(uint8_t)(index==MENU_ADD_TOTP?ENTRY_TOTP:(index==MENU_ADD_PASSWORD?ENTRY_PASSWORD:ENTRY_COMBO));
@@ -634,7 +641,7 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
         return;
     }
-    size_t account=index-4;
+    size_t account=index-5;
     if(account>=app->count) return;
     if(type==InputTypeLong) {
         for(size_t i=account;i+1<app->count;i++) app->accounts[i]=app->accounts[i+1];
@@ -651,8 +658,9 @@ static void menu_rebuild(LockboxApp* app) {
     submenu_add_item_ex(app->menu,"+ Add password",MENU_ADD_PASSWORD,menu_callback,app);
     submenu_add_item_ex(app->menu,"+ Add password + 2FA",MENU_ADD_COMBO,menu_callback,app);
     submenu_add_item_ex(app->menu,"U2F Security Key",MENU_U2F,menu_callback,app);
+    submenu_add_item_ex(app->menu,"TOTP self-test",MENU_TOTP_TEST,menu_callback,app);
     for(size_t i=0;i<app->count;i++)
-        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+4,menu_callback,app);
+        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+5,menu_callback,app);
 }
 
 static void show_code(LockboxApp* app,size_t index) {
