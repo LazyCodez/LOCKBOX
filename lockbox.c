@@ -121,6 +121,7 @@ static void keyboard_draw(Canvas* c,void* context) {
  LockboxKeyboardModel* m=context;
  canvas_clear(c);canvas_set_color(c,ColorBlack);canvas_set_font(c,FontSecondary);
  canvas_draw_str(c,2,7,m->header?m->header:"Enter text");
+ canvas_draw_str(c,99,7,m->symbols?"SYM":"ABC");
  canvas_draw_frame(c,1,10,126,13);
  const char* value=m->buffer?m->buffer:"";size_t n=strlen(value);
  size_t start=n>19?n-19:0;char preview[21];strlcpy(preview,value+start,sizeof(preview));
@@ -162,6 +163,7 @@ static bool keyboard_input(InputEvent* event,void* context) {
   }
   view_commit_model(view,true);
  }else if(event->type==InputTypeLong&&event->key==InputKeyOk){m->uppercase=!m->uppercase;view_commit_model(view,true);}
+ else if(event->type==InputTypeLong&&event->key==InputKeyLeft){m->symbols=!m->symbols;m->uppercase=false;view_commit_model(view,true);}
  else if(event->type==InputTypeLong&&event->key==InputKeyBack){if(m->buffer)memset(m->buffer,0,m->buffer_size);m->clear_on_first=false;view_commit_model(view,true);}
  else if(event->type==InputTypeRepeat){
   switch(event->key){case InputKeyUp:if(m->row>0)m->row--;break;case InputKeyDown:if(m->row<3)m->row++;break;case InputKeyLeft:m->column=m->column==0?9:m->column-1;break;case InputKeyRight:m->column=(m->column+1)%10;break;default:break;}
