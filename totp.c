@@ -18,3 +18,25 @@ static void finish(Sha1* s,uint8_t out[20]){uint64_t bits=s->bits;uint8_t pad[64
 static void hmac(const uint8_t* key,size_t kn,const uint8_t* data,size_t n,uint8_t out[20]){uint8_t k[64]={0},inner[20],ip[64],op[64];if(kn>64){Sha1 x;init(&x);update(&x,key,kn);finish(&x,k);kn=20;}else if(kn)memcpy(k,key,kn);for(size_t i=0;i<64;i++){ip[i]=k[i]^0x36U;op[i]=k[i]^0x5cU;}Sha1 x;init(&x);update(&x,ip,64);update(&x,data,n);finish(&x,inner);init(&x);update(&x,op,64);update(&x,inner,20);finish(&x,out);memset(k,0,64);memset(inner,0,20);memset(ip,0,64);memset(op,0,64);}
 bool lockbox_base32_decode(const char* in,uint8_t* out,size_t cap,size_t* outlen){if(!in||!out||!outlen)return false;uint32_t buf=0;unsigned bits=0;size_t n=0;bool pad=false;for(const char*p=in;*p;p++){unsigned char c=(unsigned char)*p;if(c==' '||c=='-'||c=='\t')continue;if(c=='='){pad=true;continue;}if(pad)return false;if(c>='a'&&c<='z')c=(unsigned char)(c-'a'+'A');unsigned v;if(c>='A'&&c<='Z')v=c-'A';else if(c>='2'&&c<='7')v=c-'2'+26U;else return false;buf=(buf<<5)|v;bits+=5;if(bits>=8){bits-=8;if(n>=cap)return false;out[n++]=(uint8_t)(buf>>bits);}}if(n==0||(bits&&(buf&((1U<<bits)-1U))))return false;*outlen=n;return true;}
 bool lockbox_totp_generate(const uint8_t* key,size_t kn,uint64_t t,char out[7]){if(!key||!kn||!out)return false;uint64_t ctr=t/30U;uint8_t msg[8],digest[20];for(size_t i=0;i<8;i++)msg[7U-i]=(uint8_t)(ctr>>(i*8U));hmac(key,kn,msg,8,digest);unsigned o=digest[19]&15U;uint32_t bin=((uint32_t)(digest[o]&127U)<<24)|((uint32_t)digest[o+1]<<16)|((uint32_t)digest[o+2]<<8)|digest[o+3];uint32_t code=bin%1000000U;for(int i=5;i>=0;i--){out[i]=(char)('0'+code%10U);code/=10U;}out[6]='\0';memset(digest,0,sizeof(digest));return true;}
+
+
+/* RFC 6238 SHA-1 test vector plus a known RFC 4648 Base32 decoding vector.
+ * Uses public test data only; never reads or changes the user's vault. */
+bool lockbox_totp_self_test(void) {
+    static const char test_base32[] = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    static const uint8_t expected_key[] = "12345678901234567890";
+    uint8_t decoded[20] = {0};
+    size_t decoded_length = 0;
+    char code[7] = {0};
+    bool decoded_ok = lockbox_base32_decode(
+        test_base32, decoded, sizeof(decoded), &decoded_length);
+    bool key_ok = decoded_ok &&
+        decoded_length == sizeof(expected_key) - 1U &&
+        memcmp(decoded, expected_key, sizeof(expected_key) - 1U) == 0;
+    bool code_ok = key_ok &&
+        lockbox_totp_generate(decoded, decoded_length, 59U, code) &&
+        strcmp(code, "287082") == 0;
+    memset(decoded, 0, sizeof(decoded));
+    memset(code, 0, sizeof(code));
+    return key_ok && code_ok;
+}
