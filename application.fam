@@ -3,7 +3,7 @@ App(
     name="Lockbox",
     apptype=FlipperAppType.EXTERNAL,
     entry_point="lockbox_app",
-    stack_size=20 * 1024,
+    stack_size=16 * 1024,
     fap_version=(1, 1),
     fap_category="Tools",
     fap_description="Encrypted TOTP authenticator and USB U2F security key.",
