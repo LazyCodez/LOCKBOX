@@ -10,7 +10,6 @@ App(
     fap_author="LazyCodez",
     fap_weburl="https://github.com/LazyCodez/LOCKBOX",
     requires=["gui", "storage", "notification", "loader"],
-,
 )
 
 App(
