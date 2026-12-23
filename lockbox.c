@@ -70,12 +70,12 @@ static bool parse_accounts(LockboxApp* app,const char* plain,size_t length) {
     size_t used=0;
     char line[LABEL_LEN+SECRET_LEN+2];
     for(size_t i=0;i<=length;i++) {
-        char ch=(i==length)?'\\n':plain[i];
-        if(ch=='\\n') {
-            line[used]='\\0';
+        char ch=(i==length)?'\n':plain[i];
+        if(ch=='\n') {
+            line[used]='\0';
             char* sep=strchr(line,'|');
             if(sep && app->count<MAX_ACCOUNTS) {
-                *sep++='\\0';
+                *sep++='\0';
                 if(strlen(line)<LABEL_LEN && strlen(sep)<SECRET_LEN && account_valid(sep)) {
                     strlcpy(app->accounts[app->count].label,line,LABEL_LEN);
                     strlcpy(app->accounts[app->count].secret,sep,SECRET_LEN);
@@ -83,9 +83,9 @@ static bool parse_accounts(LockboxApp* app,const char* plain,size_t length) {
                 }
             }
             used=0;
-        } else if(ch!='\\r' && used<sizeof(line)-1) {
+        } else if(ch!='\r' && used<sizeof(line)-1) {
             line[used++]=ch;
-        } else if(ch!='\\r') return false;
+        } else if(ch!='\r') return false;
     }
     return true;
 }
@@ -117,7 +117,7 @@ static bool save_accounts(LockboxApp* app) {
         memcpy(plain+length,app->accounts[i].label,a); length+=a;
         plain[length++]='|';
         memcpy(plain+length,app->accounts[i].secret,b); length+=b;
-        plain[length++]='\\n';
+        plain[length++]='\n';
     }
     uint8_t blob[BLOB_MAX]; memset(blob,0,sizeof(blob));
     memcpy(blob,FORMAT_MAGIC,7);
