@@ -16,12 +16,14 @@ LOCKBOX brings time-based one-time passwords (TOTP) and USB FIDO authentication 
 | Feature | Details |
 | --- | --- |
 | TOTP codes | Six-digit codes using SHA-1 and a 30-second period |
-| Multiple accounts | Store multiple authenticator entries |
-| Encrypted vault | Account database encrypted with AES-256-GCM |
+| Multiple accounts | Store multiple authenticator and password entries |
+| Encrypted vault | TOTP secrets, usernames and passwords encrypted with AES-256-GCM |
 | PIN protection | PIN/passphrase-derived key using PBKDF2-HMAC-SHA256 |
 | Persistent storage | Encrypted vault remains available after restarting the Flipper |
 | USB security key | Integrated ZeroFIDO implementation for USB HID FIDO authentication |
 | Vault relocking | Returning from the FIDO module returns LOCKBOX to its locked screen |
+| Password manager | Password-only, TOTP-only, and combined password + TOTP entries |
+| USB keyboard typing | Deliberately type a saved username or password over USB HID |
 | QR setup helper | Decode standard authenticator QR codes locally on a Windows/Linux PC |
 
 The FIDO module has its own credential storage and PIN state. These are separate from the LOCKBOX TOTP vault.
@@ -59,6 +61,26 @@ Do not delete or overwrite your existing LOCKBOX data files when updating the ap
 5. Open the account to display its current six-digit code.
 
 **Keep your PIN safe.** There is no PIN recovery mechanism. If you forget it, the encrypted TOTP vault cannot be decrypted.
+
+## Password manager
+
+The main menu offers three entry types:
+
+- **Add password** stores a service name, optional username and password without requiring a 2FA secret.
+- **Add password + 2FA** stores the password and TOTP secret together.
+- **Add 2FA only** keeps the original authenticator-only workflow.
+
+Open any entry to see its details in one place. Passwords are hidden by default and can be revealed with the on-screen control. Entries with a TOTP secret also show the current six-digit code and its refresh timer. Long-press an entry in the main list to delete it.
+
+### Type credentials over USB
+
+On an entry with saved credentials, use **Type user** or **Type pass** to send that field as USB keyboard input. LOCKBOX does not type automatically when an entry is opened.
+
+- Before pressing a typing button, focus the correct username or password field on the connected computer.
+- Only type credentials into a device and website you trust.
+- The USB keyboard uses a US keyboard mapping. Some punctuation may appear differently if the computer is configured for another keyboard layout.
+- The typing feature requires a USB data connection and a connected host. It does not copy credentials to the clipboard.
+
 
 ## Adding accounts with a QR code
 
@@ -144,12 +166,12 @@ For a reproducible build, use the same Unleashed SDK channel and pinned submodul
 
 ## Security and privacy notes
 
-- The TOTP account database is encrypted using AES-256-GCM.
+- The vault database, including saved usernames and passwords, is encrypted using AES-256-GCM.
 - The encryption key is derived from the PIN/passphrase with PBKDF2-HMAC-SHA256 and a per-vault salt.
 - There is no PIN reset or recovery process for an existing encrypted vault.
 - Encryption at rest does not protect against every form of device compromise, malicious firmware, or memory extraction while the vault is unlocked.
 - PIN entry and key derivation may temporarily make the interface unresponsive.
-- TOTP secrets and six-digit codes are sensitive. Never post screenshots containing them or commit them to the repository.
+- TOTP secrets, six-digit codes and saved passwords are sensitive. Never post screenshots containing them or commit them to the repository.
 - Keep recovery codes and an alternative sign-in method somewhere separate from the Flipper.
 - Back up the encrypted vault before updating firmware or the app. Store backups securely.
 
@@ -170,6 +192,11 @@ For a reproducible build, use the same Unleashed SDK channel and pinned submodul
 - Check that OpenCV installed successfully.
 - Use a clear, well-lit image with the entire QR code visible.
 - Confirm that the QR code is a standard TOTP setup code using the supported parameters.
+
+**USB keyboard typing does not work**
+- Use a USB data cable and make sure the host computer is connected.
+- Click the intended username or password field before pressing the typing button.
+- Check the host keyboard layout if punctuation is entered incorrectly.
 
 **USB security-key authentication does not start**
 - Try a known data-capable USB cable.
