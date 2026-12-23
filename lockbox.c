@@ -228,6 +228,10 @@ static bool decrypt_accounts(LockboxApp* app) {
 }
 
 static void status_show(LockboxApp* app,const char* title,const char* message) {
+    if(!app->status_view) {
+        app->status_view = widget_alloc();
+        view_dispatcher_add_view(app->dispatcher, VIEW_STATUS, widget_get_view(app->status_view));
+    }
     widget_reset(app->status_view);
     widget_add_string_element(app->status_view,64,16,AlignCenter,AlignCenter,FontPrimary,title);
     widget_add_string_element(app->status_view,64,34,AlignCenter,AlignCenter,FontSecondary,message);
@@ -517,6 +521,10 @@ static void menu_rebuild(LockboxApp* app) {
 }
 
 static void show_code(LockboxApp* app,size_t index) {
+    if(!app->code_view) {
+        app->code_view = widget_alloc();
+        view_dispatcher_add_view(app->dispatcher, VIEW_CODE, widget_get_view(app->code_view));
+    }
     app->selected=index; app->showing_code=true; app->password_revealed=false; code_refresh(app);
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_CODE);
 }
@@ -525,13 +533,10 @@ static void lockbox_ui_init(LockboxApp* app) {
     app->dispatcher = view_dispatcher_alloc();
     app->menu = submenu_alloc();
     app->text_input = text_input_alloc();
-    app->code_view = widget_alloc();
-    app->status_view = widget_alloc();
 
+    /* Detail and status widgets are allocated only when first needed. */
     view_dispatcher_add_view(app->dispatcher, VIEW_MENU, submenu_get_view(app->menu));
     view_dispatcher_add_view(app->dispatcher, VIEW_TEXT, text_input_get_view(app->text_input));
-    view_dispatcher_add_view(app->dispatcher, VIEW_CODE, widget_get_view(app->code_view));
-    view_dispatcher_add_view(app->dispatcher, VIEW_STATUS, widget_get_view(app->status_view));
     view_dispatcher_set_event_callback_context(app->dispatcher, app);
     view_dispatcher_set_navigation_event_callback(app->dispatcher, navigation_callback);
     view_dispatcher_set_tick_event_callback(app->dispatcher, tick_callback, 1000);
@@ -544,8 +549,8 @@ static void lockbox_ui_deinit(LockboxApp* app) {
     if(app->dispatcher) {
         view_dispatcher_remove_view(app->dispatcher, VIEW_MENU);
         view_dispatcher_remove_view(app->dispatcher, VIEW_TEXT);
-        view_dispatcher_remove_view(app->dispatcher, VIEW_CODE);
-        view_dispatcher_remove_view(app->dispatcher, VIEW_STATUS);
+        if(app->code_view) view_dispatcher_remove_view(app->dispatcher, VIEW_CODE);
+        if(app->status_view) view_dispatcher_remove_view(app->dispatcher, VIEW_STATUS);
     }
 
     if(app->status_view) widget_free(app->status_view);
