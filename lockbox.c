@@ -117,9 +117,8 @@ static void keyboard_insert(LockboxKeyboardModel* m,char value) {
  if(m->clear_on_first){n=0;m->buffer[0]='\0';m->clear_on_first=false;}
  if(n+1<m->buffer_size){m->buffer[n]=value;m->buffer[n+1]='\0';}
 }
-static void keyboard_draw(Canvas* c,void* context) {
- LockboxKeyboard* keyboard=context;
- LockboxKeyboardModel* m=view_get_model(keyboard->view);
+static void keyboard_draw(Canvas* c,void* model) {
+ LockboxKeyboardModel* m=model;
  canvas_clear(c);canvas_set_color(c,ColorBlack);canvas_set_font(c,FontSecondary);
  canvas_draw_str(c,2,7,m->header?m->header:"Enter text");
  canvas_draw_str(c,99,7,m->symbols?"SYM":"ABC");
