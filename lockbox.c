@@ -7,6 +7,7 @@
 #include <gui/modules/widget.h>
 #include <storage/storage.h>
 #include <input/input.h>
+#include <loader/loader.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -25,6 +26,7 @@
 #define VIEW_CODE 2
 #define VIEW_STATUS 3
 #define MENU_ADD 0
+#define MENU_U2F 1
 #define PASSWORD_LEN 32
 #define PLAIN_MAX (MAX_ACCOUNTS * (LABEL_LEN + SECRET_LEN + 2))
 #define BLOB_HEADER 53
@@ -57,6 +59,7 @@ static void secret_done(void* context);
 static void unlock_done(void* context);
 static void create_done(void* context);
 static void confirm_done(void* context);
+static void launch_u2f(LockboxApp* app);
 
 static bool account_valid(const char* secret) {
     uint8_t decoded[40]; size_t n=0;
@@ -287,8 +290,34 @@ static void secret_done(void* context) {
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
 }
 
+static void launch_u2f(LockboxApp* app) {
+    Loader* loader = furi_record_open(RECORD_LOADER);
+    FuriString* self_path = furi_string_alloc();
+    bool have_self = loader_get_application_launch_path(loader, self_path);
+
+    if(have_self) {
+        /* Exit LOCKBOX, launch the firmware's native U2F key, then return here. */
+        loader_enqueue_launch(loader, "u2f", NULL, LoaderDeferredLaunchFlagGui);
+        loader_enqueue_launch(
+            loader,
+            furi_string_get_cstr(self_path),
+            NULL,
+            LoaderDeferredLaunchFlagGui);
+        view_dispatcher_stop(app->dispatcher);
+    } else {
+        status_show(app, "LOCKBOX U2F", "Could not return to LOCKBOX");
+    }
+
+    furi_string_free(self_path);
+    furi_record_close(RECORD_LOADER);
+}
+
 static void menu_callback(void* context,InputType type,uint32_t index) {
     LockboxApp* app=context;
+    if(index==MENU_U2F) {
+        if(type==InputTypeShort) launch_u2f(app);
+        return;
+    }
     if(index==MENU_ADD) {
         if(type!=InputTypeShort || app->count>=MAX_ACCOUNTS) return;
         app->label_buffer[0]='\0';
@@ -298,7 +327,7 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
         return;
     }
-    size_t account=index-1;
+    size_t account=index-2;
     if(account>=app->count) return;
     if(type==InputTypeLong) {
         for(size_t i=account;i+1<app->count;i++) app->accounts[i]=app->accounts[i+1];
@@ -312,8 +341,9 @@ static void menu_rebuild(LockboxApp* app) {
     submenu_reset(app->menu);
     submenu_set_header(app->menu,"LOCKBOX Authenticator");
     submenu_add_item_ex(app->menu,"+ Add account",MENU_ADD,menu_callback,app);
+    submenu_add_item_ex(app->menu,"U2F Security Key",MENU_U2F,menu_callback,app);
     for(size_t i=0;i<app->count;i++)
-        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+1,menu_callback,app);
+        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+2,menu_callback,app);
 }
 
 static void show_code(LockboxApp* app,size_t index) {
