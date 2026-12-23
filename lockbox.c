@@ -2,6 +2,7 @@
 #include <furi_hal.h>
 #include <furi_hal_usb.h>
 #include <furi_hal_usb_hid.h>
+#include <usb_hid.h>
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
 #include <gui/modules/submenu.h>
@@ -31,8 +32,13 @@ extern int32_t zerofido_main(void* p);
 #define VIEW_TEXT 1
 #define VIEW_CODE 2
 #define VIEW_STATUS 3
-#define MENU_ADD 0
-#define MENU_U2F 1
+#define MENU_ADD_TOTP 0
+#define MENU_ADD_PASSWORD 1
+#define MENU_ADD_COMBO 2
+#define MENU_U2F 3
+#define ENTRY_TOTP 0
+#define ENTRY_PASSWORD 1
+#define ENTRY_COMBO 2
 #define PASSWORD_LEN 32
 #define PLAIN_MAX (MAX_ACCOUNTS * (LABEL_LEN + USERNAME_LEN + SAVED_PASSWORD_LEN + SECRET_LEN + 4))
 #define BLOB_HEADER 53
@@ -52,6 +58,9 @@ typedef struct {
     Account accounts[MAX_ACCOUNTS];
     size_t count, selected;
     char label_buffer[LABEL_LEN], secret_buffer[SECRET_LEN];
+    char username_buffer[USERNAME_LEN], saved_password_buffer[SAVED_PASSWORD_LEN];
+    uint8_t entry_kind;
+    bool password_revealed;
     char password[PASSWORD_LEN], first_password[PASSWORD_LEN];
     uint8_t key[LOCKBOX_KEY_SIZE];
     uint8_t blob[BLOB_MAX];
@@ -68,6 +77,9 @@ static void unlock_done(void* context);
 static void create_done(void* context);
 static void confirm_done(void* context);
 static void launch_u2f(LockboxApp* app);
+static void username_done(void* context);
+static void saved_password_done(void* context);
+static void finish_entry(LockboxApp* app);
 
 static bool account_valid(const char* secret) {
     uint8_t decoded[40]; size_t n=0;
@@ -79,7 +91,7 @@ static bool account_valid(const char* secret) {
 static bool parse_accounts(LockboxApp* app,const char* plain,size_t length) {
     app->count=0;
     size_t used=0;
-    char line[LABEL_LEN+USERNAME_LEN+SAVED_PASSWORD_LEN+SECRET_LEN+4];
+    char line[LABEL_LEN+USERNAME_LEN+SAVED_PASSWORD_LEN+SECRET_LEN+5];
     for(size_t i=0;i<=length;i++) {
         char ch=(i==length)?'\n':plain[i];
         if(ch=='\n') {
@@ -210,18 +222,80 @@ static void status_show(LockboxApp* app,const char* title,const char* message) {
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_STATUS);
 }
 
+static void type_text_over_usb(const char* value) {
+    FuriHalUsbHidConfig config = {
+        .vid = 0x046D, .pid = 0xC529,
+        .manuf = "Flipper Devices", .product = "LOCKBOX Keyboard"
+    };
+    if(!furi_hal_usb_set_config(&usb_hid,&config)) {
+        status_show((LockboxApp*)NULL,"LOCKBOX","USB setup failed");
+        return;
+    }
+    furi_delay_ms(1200);
+    if(furi_hal_hid_is_connected()) {
+        for(const char* p=value; *p; p++) {
+            uint16_t key=HID_ASCII_TO_KEY(*p);
+            if(key==HID_KEYBOARD_NONE) continue;
+            furi_hal_hid_kb_press(key);
+            furi_delay_ms(12);
+            furi_hal_hid_kb_release(key);
+            furi_delay_ms(12);
+        }
+        furi_hal_hid_kb_release_all();
+    }
+    furi_delay_ms(100);
+    furi_hal_usb_set_config(NULL,NULL);
+}
+
+static void detail_button_callback(GuiButtonType button, InputType type, void* context) {
+    LockboxApp* app=context;
+    if(type!=InputTypeShort || app->selected>=app->count) return;
+    Account* a=&app->accounts[app->selected];
+    if(button==GuiButtonTypeLeft) {
+        app->password_revealed=!app->password_revealed;
+        code_refresh(app);
+    } else if(button==GuiButtonTypeCenter && a->username[0]) {
+        type_text_over_usb(a->username);
+        status_show(app,"LOCKBOX","Username typing finished");
+    } else if(button==GuiButtonTypeRight && a->saved_password[0]) {
+        type_text_over_usb(a->saved_password);
+        status_show(app,"LOCKBOX","Password typing finished");
+    }
+}
+
 static void code_refresh(LockboxApp* app) {
     if(!app->showing_code || app->selected>=app->count) return;
     uint8_t decoded[40]; size_t decoded_length=0; char code[7]="------";
     if(lockbox_base32_decode(app->accounts[app->selected].secret,decoded,sizeof(decoded),&decoded_length))
         lockbox_totp_generate(decoded,decoded_length,furi_hal_rtc_get_timestamp(),code);
     memset(decoded,0,sizeof(decoded));
+    Account* a=&app->accounts[app->selected];
     widget_reset(app->code_view);
-    widget_add_string_element(app->code_view,64,10,AlignCenter,AlignBottom,FontPrimary,app->accounts[app->selected].label);
-    widget_add_string_element(app->code_view,64,34,AlignCenter,AlignCenter,FontBigNumbers,code);
-    uint32_t now=furi_hal_rtc_get_timestamp();
-    char timer[24]; snprintf(timer,sizeof(timer),"Refresh in %lu s",(unsigned long)(30U-(now%30U)));
-    widget_add_string_element(app->code_view,64,55,AlignCenter,AlignCenter,FontSecondary,timer);
+    widget_add_string_element(app->code_view,64,7,AlignCenter,AlignCenter,FontPrimary,a->label);
+    if(a->username[0]) {
+        char userline[64]; snprintf(userline,sizeof(userline),"User: %.24s",a->username);
+        widget_add_string_element(app->code_view,2,18,AlignLeft,AlignCenter,FontSecondary,userline);
+    }
+    if(a->saved_password[0]) {
+        char passline[32];
+        if(app->password_revealed) snprintf(passline,sizeof(passline),"Pass: %.24s",a->saved_password);
+        else snprintf(passline,sizeof(passline),"Pass: ********");
+        widget_add_string_element(app->code_view,2,29,AlignLeft,AlignCenter,FontSecondary,passline);
+    }
+    if(a->secret[0]) {
+        widget_add_string_element(app->code_view,64,43,AlignCenter,AlignCenter,FontBigNumbers,code);
+        uint32_t now=furi_hal_rtc_get_timestamp();
+        char timer[24]; snprintf(timer,sizeof(timer),"%lu s",(unsigned long)(30U-(now%30U)));
+        widget_add_string_element(app->code_view,64,55,AlignCenter,AlignCenter,FontSecondary,timer);
+    } else {
+        widget_add_string_element(app->code_view,64,44,AlignCenter,AlignCenter,FontSecondary,"Password only");
+    }
+    if(a->saved_password[0])
+        widget_add_button_element(app->code_view,GuiButtonTypeLeft,app->password_revealed?"Hide":"Reveal",detail_button_callback,app);
+    if(a->username[0])
+        widget_add_button_element(app->code_view,GuiButtonTypeCenter,"Type user",detail_button_callback,app);
+    if(a->saved_password[0])
+        widget_add_button_element(app->code_view,GuiButtonTypeRight,"Type pass",detail_button_callback,app);
 }
 
 static void tick_callback(void* context) {
@@ -296,30 +370,87 @@ static void begin_create(LockboxApp* app) {
     set_password_callback(app,create_done,"Create PIN (8+ chars)");
 }
 
+static bool field_safe(const char* value) {
+    for(const char* p=value; *p; p++) {
+        if(*p=='|' || *p=='\n' || *p=='\r') return false;
+    }
+    return true;
+}
+
+static void finish_entry(LockboxApp* app) {
+    if(app->count>=MAX_ACCOUNTS) { status_show(app,"LOCKBOX","Vault is full"); return; }
+    Account* a=&app->accounts[app->count];
+    memset(a,0,sizeof(*a));
+    strlcpy(a->label,app->label_buffer,sizeof(a->label));
+    strlcpy(a->username,app->username_buffer,sizeof(a->username));
+    strlcpy(a->saved_password,app->saved_password_buffer,sizeof(a->saved_password));
+    strlcpy(a->secret,app->secret_buffer,sizeof(a->secret));
+    if((!a->saved_password[0] && !a->secret[0]) ||
+       (a->secret[0] && !account_valid(a->secret))) {
+        memset(a,0,sizeof(*a)); status_show(app,"LOCKBOX","Invalid entry data"); return;
+    }
+    app->count++;
+    if(!save_accounts(app)) {
+        app->count--; memset(a,0,sizeof(*a));
+        status_show(app,"LOCKBOX","Could not save encrypted data"); return;
+    }
+    memset(app->username_buffer,0,sizeof(app->username_buffer));
+    memset(app->saved_password_buffer,0,sizeof(app->saved_password_buffer));
+    memset(app->secret_buffer,0,sizeof(app->secret_buffer));
+    menu_rebuild(app);
+    view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
+}
+
 static void label_done(void* context) {
     LockboxApp* app=context;
-    if(app->label_buffer[0]=='\0') { view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU); return; }
+    if(!app->label_buffer[0] || !field_safe(app->label_buffer)) {
+        status_show(app,"LOCKBOX","Invalid account name"); return;
+    }
+    app->username_buffer[0]='\0';
+    app->saved_password_buffer[0]='\0';
     app->secret_buffer[0]='\0';
+    if(app->entry_kind==ENTRY_TOTP) {
+        text_input_reset(app->text_input);
+        text_input_set_header_text(app->text_input,"Base32 setup key");
+        text_input_set_result_callback(app->text_input,secret_done,app,app->secret_buffer,sizeof(app->secret_buffer),true);
+    } else {
+        text_input_reset(app->text_input);
+        text_input_set_header_text(app->text_input,"Username (optional)");
+        text_input_set_result_callback(app->text_input,username_done,app,app->username_buffer,sizeof(app->username_buffer),true);
+    }
+    view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
+}
+
+static void username_done(void* context) {
+    LockboxApp* app=context;
+    if(!field_safe(app->username_buffer)) { status_show(app,"LOCKBOX","Invalid username"); return; }
     text_input_reset(app->text_input);
-    text_input_set_header_text(app->text_input,"Base32 setup key");
-    text_input_set_result_callback(app->text_input,secret_done,app,app->secret_buffer,sizeof(app->secret_buffer),true);
+    text_input_set_minimum_length(app->text_input,1);
+    text_input_set_header_text(app->text_input,"Password");
+    text_input_set_result_callback(app->text_input,saved_password_done,app,app->saved_password_buffer,sizeof(app->saved_password_buffer),true);
+    view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
+}
+
+static void saved_password_done(void* context) {
+    LockboxApp* app=context;
+    if(!app->saved_password_buffer[0] || !field_safe(app->saved_password_buffer)) {
+        status_show(app,"LOCKBOX","Invalid password"); return;
+    }
+    if(app->entry_kind==ENTRY_COMBO) {
+        text_input_reset(app->text_input);
+        text_input_set_minimum_length(app->text_input,1);
+        text_input_set_header_text(app->text_input,"Base32 setup key");
+        text_input_set_result_callback(app->text_input,secret_done,app,app->secret_buffer,sizeof(app->secret_buffer),true);
+        view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
+    } else finish_entry(app);
 }
 
 static void secret_done(void* context) {
     LockboxApp* app=context;
-    if(app->count<MAX_ACCOUNTS && account_valid(app->secret_buffer)) {
-        strlcpy(app->accounts[app->count].label,app->label_buffer,LABEL_LEN);
-        strlcpy(app->accounts[app->count].secret,app->secret_buffer,SECRET_LEN);
-        app->count++;
-            if(!save_accounts(app)) {
-            memset(app->secret_buffer,0,sizeof(app->secret_buffer));
-            status_show(app,"LOCKBOX","Could not save encrypted data");
-            return;
-        }
+    if(!account_valid(app->secret_buffer)) {
+        status_show(app,"LOCKBOX","Invalid authenticator key"); return;
     }
-    memset(app->secret_buffer,0,sizeof(app->secret_buffer));
-    menu_rebuild(app);
-    view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
+    finish_entry(app);
 }
 
 static void launch_u2f(LockboxApp* app) {
@@ -338,16 +469,18 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         if(type==InputTypeShort) launch_u2f(app);
         return;
     }
-    if(index==MENU_ADD) {
+    if(index<=MENU_ADD_COMBO) {
         if(type!=InputTypeShort || app->count>=MAX_ACCOUNTS) return;
+        app->entry_kind=(uint8_t)(index==MENU_ADD_TOTP?ENTRY_TOTP:(index==MENU_ADD_PASSWORD?ENTRY_PASSWORD:ENTRY_COMBO));
         app->label_buffer[0]='\0';
         text_input_reset(app->text_input);
+        text_input_set_minimum_length(app->text_input,1);
         text_input_set_header_text(app->text_input,"Account name");
         text_input_set_result_callback(app->text_input,label_done,app,app->label_buffer,sizeof(app->label_buffer),true);
         view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
         return;
     }
-    size_t account=index-2;
+    size_t account=index-4;
     if(account>=app->count) return;
     if(type==InputTypeLong) {
         for(size_t i=account;i+1<app->count;i++) app->accounts[i]=app->accounts[i+1];
@@ -359,15 +492,17 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
 
 static void menu_rebuild(LockboxApp* app) {
     submenu_reset(app->menu);
-    submenu_set_header(app->menu,"LOCKBOX Authenticator");
-    submenu_add_item_ex(app->menu,"+ Add account",MENU_ADD,menu_callback,app);
+    submenu_set_header(app->menu,"LOCKBOX");
+    submenu_add_item_ex(app->menu,"+ Add 2FA only",MENU_ADD_TOTP,menu_callback,app);
+    submenu_add_item_ex(app->menu,"+ Add password",MENU_ADD_PASSWORD,menu_callback,app);
+    submenu_add_item_ex(app->menu,"+ Add password + 2FA",MENU_ADD_COMBO,menu_callback,app);
     submenu_add_item_ex(app->menu,"U2F Security Key",MENU_U2F,menu_callback,app);
     for(size_t i=0;i<app->count;i++)
-        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+2,menu_callback,app);
+        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+4,menu_callback,app);
 }
 
 static void show_code(LockboxApp* app,size_t index) {
-    app->selected=index; app->showing_code=true; code_refresh(app);
+    app->selected=index; app->showing_code=true; app->password_revealed=false; code_refresh(app);
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_CODE);
 }
 
