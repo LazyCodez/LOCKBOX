@@ -1,105 +1,218 @@
 # LOCKBOX
 
-A standalone Flipper Zero authenticator project targeting **Unleashed firmware**.
+**A standalone authenticator and USB security-key app for Flipper Zero.**
 
-## Current status
+LOCKBOX brings time-based one-time passwords (TOTP) and USB FIDO authentication together in one app, with a PIN-protected encrypted vault for your authenticator accounts.
 
-- Six-digit TOTP generation (SHA-1, 30-second period).
-- Multiple accounts with manual setup-key entry.
-- Encrypted account database using AES-256-GCM.
-- PIN-based unlock and persistence across restarts.
-- Local PC helper for decoding standard TOTP QR codes.
+<p align="center">
+  <strong>Flipper Zero · Unleashed firmware · TOTP + U2F</strong>
+</p>
 
-This is still an experimental personal project, not an independently audited password manager or certified security key. Keep recovery codes and a separate sign-in method for every important account.
+> [!IMPORTANT]
+> LOCKBOX is a community project and has not had an independent security audit. It is not a replacement for a dedicated, audited password manager or security key. Keep recovery codes and another sign-in method for important accounts.
 
-## TOTP QR setup helper
+## Features
 
-The Flipper Zero has no built-in camera, so QR decoding happens locally on your PC. The helper does not make network requests or save the decoded secret. It displays the account name and Base32 secret so you can enter them into LOCKBOX.
+| Feature | Details |
+| --- | --- |
+| TOTP codes | Six-digit codes using SHA-1 and a 30-second period |
+| Multiple accounts | Store multiple authenticator entries |
+| Encrypted vault | Account database encrypted with AES-256-GCM |
+| PIN protection | PIN/passphrase-derived key using PBKDF2-HMAC-SHA256 |
+| Persistent storage | Encrypted vault remains available after restarting the Flipper |
+| USB security key | Integrated ZeroFIDO implementation for USB HID FIDO authentication |
+| Vault relocking | Returning from the FIDO module returns LOCKBOX to its locked screen |
+| QR setup helper | Decode standard authenticator QR codes locally on a Windows/Linux PC |
 
-Install Python and OpenCV:
+The FIDO module has its own credential storage and PIN state. These are separate from the LOCKBOX TOTP vault.
+
+## Requirements
+
+- Flipper Zero
+- Unleashed firmware
+- microSD card installed in the Flipper
+- A computer for copying the app and, optionally, using the QR setup helper
+
+The Flipper Zero does not have a built-in camera. QR codes must be decoded on your computer before you enter the secret into LOCKBOX.
+
+## Install
+
+1. Download the latest LOCKBOX `.fap` package from the project's [Releases](https://github.com/LazyCodez/LOCKBOX/releases). If a release is not published yet, use the successful build artifact linked from [GitHub Actions](https://github.com/LazyCodez/LOCKBOX/actions).
+2. Connect the Flipper's microSD card to your computer, or use qFlipper to transfer the file.
+3. Copy `lockbox.fap` into:
+
+   ```
+   /apps/Tools/
+   ```
+
+4. Safely eject the card or disconnect qFlipper.
+5. On the Flipper, open **Apps → Tools → LOCKBOX**.
+
+Do not delete or overwrite your existing LOCKBOX data files when updating the app. Back up your encrypted vault before installing a new build.
+
+## First launch
+
+1. Open LOCKBOX.
+2. Create a PIN/passphrase and confirm it.
+3. Unlock the vault with your PIN.
+4. Add an authenticator account using its setup secret.
+5. Open the account to display its current six-digit code.
+
+**Keep your PIN safe.** There is no PIN recovery mechanism. If you forget it, the encrypted TOTP vault cannot be decrypted.
+
+## Adding accounts with a QR code
+
+Most authenticator services provide a QR code during two-factor authentication setup. Because the Flipper has no camera, LOCKBOX includes a PC helper that reads the QR code locally.
+
+### Install the helper dependency
+
+Install Python 3.8 or newer, then run:
 
 ```powershell
 py -m pip install opencv-python
 ```
 
-Decode a QR image:
+### Decode an image
+
+Save the QR code as an image, then run:
 
 ```powershell
 py tools/qr_reader.py --image .\authenticator-qr.png
 ```
 
-Or use a connected webcam:
+### Or use a computer webcam
 
 ```powershell
 py tools/qr_reader.py --camera 0
 ```
 
-Only standard TOTP QR codes using SHA-1, six digits, and a 30-second period are accepted. The decoded secret is printed in the terminal. Treat it like a password, avoid screenshots or recordings, and clear the terminal after entering it into LOCKBOX.
+The helper prints the account details and Base32 secret in your terminal. Enter the secret into LOCKBOX manually.
 
-## U2F security key
+- The helper runs locally and does not need to send the QR code to a website.
+- It does not transfer the secret directly to the Flipper.
+- The current helper accepts standard TOTP QR codes configured for SHA-1, six digits and a 30-second period.
+- Treat the displayed secret like a password. Do not share it, stream it, or commit it to Git. Clear the terminal when finished.
 
-LOCKBOX now contains the ZeroFIDO USB FIDO implementation as a private library inside the
-same FAP. Selecting **U2F Security Key** stops and releases the LOCKBOX interface, runs the
-FIDO module in-process, and returns to a locked LOCKBOX screen when the module exits.
+## Using the USB security-key mode
 
-The integrated module supports USB HID, legacy U2F and FIDO2. Its credential store and PIN
-state are separate from the encrypted LOCKBOX TOTP vault. Automatic approval is disabled.
-The TOTP vault is relocked when returning from the FIDO module.
+1. Open LOCKBOX and unlock the TOTP vault.
+2. Select **U2F Security Key**.
+3. Connect the Flipper to the computer or device requesting authentication.
+4. Follow the prompts shown by the FIDO module.
+5. When you exit the FIDO module, LOCKBOX returns to its locked screen. Enter your PIN to unlock the TOTP vault again.
 
-This integration is experimental until the Unleashed build succeeds and USB registration and
-authentication have been tested on a physical Flipper Zero. Keep backup sign-in methods and
-do not rely on an untested security key for an important account.
+The integrated ZeroFIDO implementation provides USB HID FIDO functionality, including legacy U2F support. FIDO credentials and their PIN are managed separately from TOTP accounts.
 
-Upstream implementation: [ZeroFIDO](https://github.com/MinorGlitch/zerofido), Copyright
-(C) 2026 Alex Stoyanov, GPL-3.0-or-later. See `THIRD_PARTY_NOTICES.md`.
+**Compatibility depends on the website, browser, operating system and authentication flow.** Not every service supports legacy U2F, and this project should not be assumed to support every passkey or FIDO2 feature.
 
+Automatic request approval is disabled. Review prompts on the device before approving authentication requests.
 
-## Security notes and known limitations
+## Building from source
 
-- The encrypted database uses AES-256-GCM with a key derived from the PIN/passphrase using PBKDF2-HMAC-SHA256.
-- There is no PIN recovery. Keep account recovery codes somewhere separate and secure.
-- PIN derivation currently runs synchronously and may temporarily make the interface unresponsive on slower devices. Background derivation and stronger retry handling remain planned.
-- PIN entry is not a substitute for a hardware-backed secure element. Protect the Flipper and its microSD card.
-- Do not commit authenticator secrets, recovery codes, vault exports, or device keys.
-- A six-digit TOTP code is time-sensitive and should be treated as a password.
-- The QR helper displays secrets in the local terminal; it does not transfer them directly to the Flipper.
+### Requirements
 
-## Build for Unleashed
+- Python 3.8+
+- uFBT (Flipper Build Tool)
+- Git, including submodule support
 
-Install Python 3.8+ and uFBT, then configure the Unleashed SDK:
+### Clone the repository
 
-```powershell
-py -m pip install --upgrade ufbt
+Use `--recurse-submodules` so the pinned ZeroFIDO source is downloaded too:
+
+```bash
+git clone --recurse-submodules https://github.com/LazyCodez/LOCKBOX.git
+cd LOCKBOX
+```
+
+If you already cloned the repository without submodules:
+
+```bash
+git submodule update --init --recursive
+```
+
+### Install uFBT and build
+
+```bash
+python -m pip install --upgrade ufbt
 ufbt update --index-url=https://up.unleashedflip.com/directory.json --channel=dev
 ufbt
 ```
 
-The resulting application package is written to `dist/`.
+The generated application package is placed in the build output directory configured by uFBT (the repository's CI workflow uploads the built FAP as an Actions artifact).
 
-The GitHub Actions workflow builds the app on pushes and pull requests and uploads the FAP as a workflow artifact.
+For a reproducible build, use the same Unleashed SDK channel and pinned submodule revision as the project workflow.
 
-## Install
+## Security and privacy notes
 
-Copy the generated `.fap` file to the Flipper microSD card under:
+- The TOTP account database is encrypted using AES-256-GCM.
+- The encryption key is derived from the PIN/passphrase with PBKDF2-HMAC-SHA256 and a per-vault salt.
+- There is no PIN reset or recovery process for an existing encrypted vault.
+- Encryption at rest does not protect against every form of device compromise, malicious firmware, or memory extraction while the vault is unlocked.
+- PIN entry and key derivation may temporarily make the interface unresponsive.
+- TOTP secrets and six-digit codes are sensitive. Never post screenshots containing them or commit them to the repository.
+- Keep recovery codes and an alternative sign-in method somewhere separate from the Flipper.
+- Back up the encrypted vault before updating firmware or the app. Store backups securely.
+
+## Troubleshooting
+
+**LOCKBOX reports an out-of-memory error or crashes**
+- Disconnect and reconnect the Flipper, then let it finish restarting.
+- Avoid repeatedly launching the app if it continues to fail.
+- Check that the device has enough free memory and that you are using a compatible Unleashed firmware build.
+- Preserve your vault files. Do not delete the encrypted database as a troubleshooting step.
+
+**The TOTP code is rejected**
+- Check that the Flipper's date and time are correct.
+- Confirm that the account was added with the complete setup secret.
+- Make sure the service is configured for TOTP with SHA-1, six digits and a 30-second period.
+
+**The QR helper cannot read a code**
+- Check that OpenCV installed successfully.
+- Use a clear, well-lit image with the entire QR code visible.
+- Confirm that the QR code is a standard TOTP setup code using the supported parameters.
+
+**USB security-key authentication does not start**
+- Try a known data-capable USB cable.
+- Check that the target service supports the authentication method being requested.
+- Read the FIDO module's on-device prompts and confirm the request deliberately.
+
+## Project structure
 
 ```
-/apps/Tools/
+LOCKBOX/
+├── tools/
+│   └── qr_reader.py       # Local PC QR-code helper
+├── lib/
+│   └── zerofido/          # Pinned ZeroFIDO submodule
+├── .github/workflows/     # Automated build workflow
+├── lockbox.c              # LOCKBOX application
+├── application.fam        # Flipper app/build configuration
+├── LICENSE
+└── THIRD_PARTY_NOTICES.md
 ```
 
-Then open **Apps → Tools → Lockbox**.
+## Third-party software and licensing
 
-## License
+The combined LOCKBOX application is distributed under **GNU GPL-3.0-or-later**. See [LICENSE](LICENSE).
 
-MIT. See [LICENSE](LICENSE).
+LOCKBOX includes [ZeroFIDO](https://github.com/MinorGlitch/zerofido), Copyright © 2026 Alex Stoyanov, licensed under GPL-3.0-or-later. ZeroFIDO is included as a pinned Git submodule at `lib/zerofido`.
 
+ZeroFIDO also vendors micro-ecc, which retains its BSD-2-Clause licence. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the licence files in the vendored source.
 
-## FIDO/U2F integration
+## Contributing
 
-LOCKBOX vendors ZeroFIDO as a pinned Git submodule under `lib/zerofido`, built as a
-private library inside the LOCKBOX FAP. ZeroFIDO is Copyright (C) 2026 Alex Stoyanov and
-licensed under GPL-3.0-or-later. See `THIRD_PARTY_NOTICES.md` and the vendored source
-licence. The USB-only profile is used; NFC and automatic request approval are disabled.
+Issues and pull requests are welcome. Please do not include real TOTP secrets, recovery codes, private keys, device dumps containing credentials, or other sensitive authentication data in bug reports.
 
-The FIDO module has its own credential store and PIN state, separate from the encrypted
-LOCKBOX TOTP vault. Returning from FIDO relocks the TOTP vault. This integration remains
-experimental until CI and physical-device USB tests pass.
+When reporting a bug, include:
+- Flipper model and firmware version
+- LOCKBOX build or commit
+- Steps to reproduce the issue
+- The exact error message, if one appears
+
+## Disclaimer
+
+LOCKBOX is provided **as is**, without warranty. Use it at your own risk. Always keep independent recovery methods for accounts protected by LOCKBOX.
+
+---
+
+Made by [LazyCodez](https://github.com/LazyCodez).
