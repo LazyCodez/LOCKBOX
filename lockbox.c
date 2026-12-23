@@ -12,6 +12,7 @@
 #include <storage/storage.h>
 #include <input/input.h>
 #include <stdio.h>
+#include <ctype.h>
 #include <string.h>
 #include <stdlib.h>
 #include "totp.h"
@@ -46,6 +47,8 @@ extern int32_t zerofido_main(void* p);
 #define BLOB_MAX (BLOB_HEADER + PLAIN_MAX)
 #define FORMAT_MAGIC "LOCKBX1"
 
+typedef struct LockboxKeyboard LockboxKeyboard;
+typedef void (*LockboxKeyboardCallback)(void*);
 typedef struct { char label[LABEL_LEN]; char username[USERNAME_LEN]; char saved_password[SAVED_PASSWORD_LEN]; char secret[SECRET_LEN]; } Account;
 typedef enum { GateUnlock, GateCreate, GateConfirm } GateMode;
 typedef struct {
@@ -88,7 +91,6 @@ static void finish_entry(LockboxApp* app);
 #define KB_DELETE ((char)2)
 #define KB_PAGE ((char)3)
 #define KB_SAVE ((char)4)
-typedef void (*LockboxKeyboardCallback)(void*);
 typedef struct {
  const char* header; char* buffer; size_t buffer_size; size_t minimum_length;
  LockboxKeyboardCallback callback; void* callback_context;
@@ -136,7 +138,9 @@ static void keyboard_draw(Canvas* c,void* context) {
  }
  canvas_set_color(c,ColorBlack);
 }
-static void keyboard_input(View* view,InputEvent* event) {
+static bool keyboard_input(InputEvent* event,void* context) {
+ LockboxKeyboard* keyboard=context;
+ View* view=keyboard->view;
  LockboxKeyboardModel* m=view_get_model(view);
  if(event->type==InputTypeShort){
   switch(event->key){
@@ -153,7 +157,7 @@ static void keyboard_input(View* view,InputEvent* event) {
    else keyboard_insert(m,m->uppercase?(char)toupper((unsigned char)key):key);
    break;
   }
-  case InputKeyBack:view_commit_model(view,true);return;
+  case InputKeyBack:view_commit_model(view,true);return false;
   default:break;
   }
   view_commit_model(view,true);
@@ -163,6 +167,7 @@ static void keyboard_input(View* view,InputEvent* event) {
   switch(event->key){case InputKeyUp:if(m->row>0)m->row--;break;case InputKeyDown:if(m->row<3)m->row++;break;case InputKeyLeft:m->column=m->column==0?9:m->column-1;break;case InputKeyRight:m->column=(m->column+1)%10;break;default:break;}
   view_commit_model(view,true);
  }
+ return true;
 }
 static LockboxKeyboard* lockbox_keyboard_alloc(void){
  LockboxKeyboard* k=malloc(sizeof(LockboxKeyboard));furi_check(k);k->view=view_alloc();
