@@ -222,21 +222,19 @@ static void status_show(LockboxApp* app,const char* title,const char* message) {
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_STATUS);
 }
 
-static void type_text_over_usb(const char* value) {
+static bool type_text_over_usb(const char* value) {
     FuriHalUsbHidConfig config = {
         .vid = 0x046D, .pid = 0xC529,
         .manuf = "Flipper Devices", .product = "LOCKBOX Keyboard"
     };
-    if(!furi_hal_usb_set_config(&usb_hid,&config)) {
-        status_show((LockboxApp*)NULL,"LOCKBOX","USB setup failed");
-        return;
-    }
+    if(!furi_hal_usb_set_config(&usb_hid,&config)) return false;
     furi_delay_ms(1200);
-    if(furi_hal_hid_is_connected()) {
+    bool typed=furi_hal_hid_is_connected();
+    if(typed) {
         for(const char* p=value; *p; p++) {
             uint16_t key=HID_ASCII_TO_KEY(*p);
-            if(key==HID_KEYBOARD_NONE) continue;
-            furi_hal_hid_kb_press(key);
+            if(key==HID_KEYBOARD_NONE) { typed=false; continue; }
+            if(!furi_hal_hid_kb_press(key)) { typed=false; break; }
             furi_delay_ms(12);
             furi_hal_hid_kb_release(key);
             furi_delay_ms(12);
@@ -245,6 +243,7 @@ static void type_text_over_usb(const char* value) {
     }
     furi_delay_ms(100);
     furi_hal_usb_set_config(NULL,NULL);
+    return typed;
 }
 
 static void detail_button_callback(GuiButtonType button, InputType type, void* context) {
@@ -255,11 +254,11 @@ static void detail_button_callback(GuiButtonType button, InputType type, void* c
         app->password_revealed=!app->password_revealed;
         code_refresh(app);
     } else if(button==GuiButtonTypeCenter && a->username[0]) {
-        type_text_over_usb(a->username);
-        status_show(app,"LOCKBOX","Username typing finished");
+        bool ok=type_text_over_usb(a->username);
+        status_show(app,"LOCKBOX",ok?"Username typed":"USB keyboard unavailable");
     } else if(button==GuiButtonTypeRight && a->saved_password[0]) {
-        type_text_over_usb(a->saved_password);
-        status_show(app,"LOCKBOX","Password typing finished");
+        bool ok=type_text_over_usb(a->saved_password);
+        status_show(app,"LOCKBOX",ok?"Password typed":"USB keyboard unavailable");
     }
 }
 
