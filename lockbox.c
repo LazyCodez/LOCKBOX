@@ -1,5 +1,7 @@
 #include <furi.h>
 #include <furi_hal.h>
+#include <furi_hal_usb.h>
+#include <furi_hal_usb_hid.h>
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
 #include <gui/modules/submenu.h>
@@ -15,6 +17,34 @@
 
 /* ZeroFIDO is linked into this FAP as a private library. */
 extern int32_t zerofido_main(void* p);
+
+/*
+ * Switch temporarily from the active USB interface to the standard HID
+ * keyboard interface, type printable ASCII, then restore the previous mode.
+ * Call only from an explicit user-confirmed action. Never invoke on entry open.
+ */
+static bool lockbox_hid_type_text(const char* text) {
+    if(!text || !text[0]) return false;
+    FuriHalUsbInterface* previous = furi_hal_usb_get_config();
+    if(!furi_hal_usb_set_config(&usb_hid, NULL)) return false;
+    furi_delay_ms(500);
+    bool ok = furi_hal_hid_is_connected();
+    for(const unsigned char* p = (const unsigned char*)text; ok && *p; p++) {
+        if(*p < 32 || *p > 126) { ok = false; break; }
+        uint16_t key = HID_ASCII_TO_KEY(*p);
+        if(key == HID_KEYBOARD_NONE ||
+           !furi_hal_hid_kb_press(key)) { ok = false; break; }
+        furi_delay_ms(12);
+        if(!furi_hal_hid_kb_release(key)) { ok = false; break; }
+        furi_delay_ms(12);
+    }
+    (void)furi_hal_hid_kb_release_all();
+    if(previous) {
+        (void)furi_hal_usb_set_config(previous, NULL);
+        furi_delay_ms(250);
+    }
+    return ok;
+}
 
 #define MAX_ACCOUNTS 12
 #define LABEL_LEN 25
