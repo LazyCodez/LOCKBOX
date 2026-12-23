@@ -1,17 +1,59 @@
 # LOCKBOX
 
-A standalone Flipper Zero authenticator app targeting **Unleashed firmware**.
+A standalone Flipper Zero authenticator project targeting **Unleashed firmware**.
 
-> **Status: early development.** The app now includes manual account entry, six-digit TOTP display, automatic 30-second refresh, and SD-card persistence. Account secrets are currently stored as plaintext on the SD card. Do not use this prototype for important accounts until encrypted storage and device testing are complete.
+## Current status
 
-## Planned features
+- Six-digit TOTP generation (SHA-1, 30-second period).
+- Multiple accounts with manual setup-key entry.
+- Encrypted account database using AES-256-GCM.
+- PIN-based unlock and persistence across restarts.
+- Local PC helper for decoding standard TOTP QR codes.
 
-- TOTP (RFC 6238): six-digit SHA-1 codes with a 30-second period. The calculation core is implemented; UI integration and live countdown remain in progress.
-- Multiple authenticator entries.
-- Manual secret entry, with QR import considered for a later release.
-- Local-only operation: code generation must not require a network connection.
-- Protected secret storage; secrets must not be written to logs or exported in plaintext.
-- U2F: integration with the Flipper firmware's existing U2F capability where the firmware exposes a supported interface. A normal external FAP cannot independently implement USB HID/U2F host interactions while it is not running as firmware.
+This is still an experimental personal project, not an independently audited password manager or certified security key. Keep recovery codes and a separate sign-in method for every important account.
+
+## TOTP QR setup helper
+
+The Flipper Zero has no built-in camera, so QR decoding happens locally on your PC. The helper does not make network requests or save the decoded secret. It displays the account name and Base32 secret so you can enter them into LOCKBOX.
+
+Install Python and OpenCV:
+
+```powershell
+py -m pip install opencv-python
+```
+
+Decode a QR image:
+
+```powershell
+py tools/qr_reader.py --image .\authenticator-qr.png
+```
+
+Or use a connected webcam:
+
+```powershell
+py tools/qr_reader.py --camera 0
+```
+
+Only standard TOTP QR codes using SHA-1, six digits, and a 30-second period are accepted. The decoded secret is printed in the terminal. Treat it like a password, avoid screenshots or recordings, and clear the terminal after entering it into LOCKBOX.
+
+## U2F
+
+Unleashed firmware already includes a separate **U2F** system app. It can act as a USB security key independently of LOCKBOX. Connect the Flipper by USB, open **Main Menu → U2F**, and follow the website's security-key setup flow.
+
+U2F is not currently integrated into the LOCKBOX FAP. Keeping it in the firmware's dedicated U2F app avoids duplicating a security-sensitive protocol without a full implementation and test suite. The official Flipper documentation also recommends certified hardware-backed security keys for especially sensitive accounts.
+
+- [Flipper Zero U2F instructions](https://docs.flipper.net/zero/u2f)
+- [Unleashed app documentation](https://wiki.unleashedflip.com/apps/)
+
+## Security notes and known limitations
+
+- The encrypted database uses AES-256-GCM with a key derived from the PIN/passphrase using PBKDF2-HMAC-SHA256.
+- There is no PIN recovery. Keep account recovery codes somewhere separate and secure.
+- PIN derivation currently runs synchronously and may temporarily make the interface unresponsive on slower devices. Background derivation and stronger retry handling remain planned.
+- PIN entry is not a substitute for a hardware-backed secure element. Protect the Flipper and its microSD card.
+- Do not commit authenticator secrets, recovery codes, vault exports, or device keys.
+- A six-digit TOTP code is time-sensitive and should be treated as a password.
+- The QR helper displays secrets in the local terminal; it does not transfer them directly to the Flipper.
 
 ## Build for Unleashed
 
@@ -29,20 +71,13 @@ The GitHub Actions workflow builds the app on pushes and pull requests and uploa
 
 ## Install
 
-Once a successful FAP build is available, copy the generated `.fap` file to the Flipper microSD card under:
+Copy the generated `.fap` file to the Flipper microSD card under:
 
 ```
 /apps/Tools/
 ```
 
 Then open **Apps → Tools → Lockbox**.
-
-## Security notes
-
-- Never commit authenticator secrets, recovery codes, vault exports, or device keys.
-- A six-digit TOTP code is time-sensitive and should be treated as a password.
-- Do not rely on this project for important accounts until secret storage, clock handling, test vectors, and recovery behavior have been independently tested.
-- U2F is not the same thing as TOTP. U2F requires a supported USB HID/security-key implementation and compatible firmware integration.
 
 ## License
 
