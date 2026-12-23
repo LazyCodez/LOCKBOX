@@ -696,7 +696,7 @@ static void menu_rebuild(LockboxApp* app) {
     submenu_add_item_ex(app->menu,"+ Add password + 2FA",MENU_ADD_COMBO,menu_callback,app);
     submenu_add_item_ex(app->menu,"U2F Security Key",MENU_U2F,menu_callback,app);
     for(size_t i=0;i<app->count;i++)
-        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+5,menu_callback,app);
+        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+4,menu_callback,app);
 }
 
 static void show_code(LockboxApp* app,size_t index) {
