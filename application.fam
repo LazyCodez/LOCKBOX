@@ -17,9 +17,9 @@ App(
             name="zerofido",
             fap_include_paths=["src"],
             sources=[
-                "src/**/*.c",
-                "!src/transport/nfc_*.c",
-                "!src/zerofido_usb_diagnostics.c",
+                "*.c",
+                "!nfc_*.c",
+                "!zerofido_usb_diagnostics.c",
             ],
             cdefines=[
                 "ZF_USB_ONLY=1",
