@@ -6,7 +6,8 @@
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
 #include <gui/modules/submenu.h>
-#include <gui/modules/text_input.h>
+#include <gui/view.h>
+#include <gui/canvas.h>
 #include <gui/modules/widget.h>
 #include <storage/storage.h>
 #include <input/input.h>
@@ -51,7 +52,7 @@ typedef struct {
     ViewDispatcher* dispatcher;
     Gui* gui;
     Submenu* menu;
-    TextInput* text_input;
+    LockboxKeyboard* text_input;
     Widget* code_view;
     Widget* status_view;
     Storage* storage;
@@ -81,6 +82,114 @@ static void launch_u2f(LockboxApp* app);
 static void username_done(void* context);
 static void saved_password_done(void* context);
 static void finish_entry(LockboxApp* app);
+
+
+#define KB_SPACE ((char)1)
+#define KB_DELETE ((char)2)
+#define KB_PAGE ((char)3)
+#define KB_SAVE ((char)4)
+typedef void (*LockboxKeyboardCallback)(void*);
+typedef struct {
+ const char* header; char* buffer; size_t buffer_size; size_t minimum_length;
+ LockboxKeyboardCallback callback; void* callback_context;
+ uint8_t row; uint8_t column; bool clear_on_first; bool symbols; bool uppercase;
+} LockboxKeyboardModel;
+struct LockboxKeyboard { View* view; };
+static const char keyboard_alpha[40] = {
+'q','w','e','r','t','y','u','i','o','p',
+'a','s','d','f','g','h','j','k','l','0',
+'z','x','c','v','b','n','m','1','2','3',
+'4','5','6','7','8','9',KB_PAGE,KB_SPACE,KB_DELETE,KB_SAVE
+};
+static const char keyboard_symbols[40] = {
+33,64,35,36,37,94,38,42,40,41,
+45,95,61,43,91,93,123,125,59,58,
+39,34,44,46,60,62,63,47,92,126,
+124,96,43,61,KB_PAGE,KB_SPACE,KB_DELETE,KB_SAVE,95,45
+};
+static char keyboard_key_at(const LockboxKeyboardModel* m,uint8_t row,uint8_t col) {
+ return m->symbols?keyboard_symbols[row*10+col]:keyboard_alpha[row*10+col];
+}
+static void keyboard_insert(LockboxKeyboardModel* m,char value) {
+ size_t n=strlen(m->buffer);
+ if(m->clear_on_first){n=0;m->buffer[0]='\0';m->clear_on_first=false;}
+ if(n+1<m->buffer_size){m->buffer[n]=value;m->buffer[n+1]='\0';}
+}
+static void keyboard_draw(Canvas* c,void* context) {
+ LockboxKeyboardModel* m=context;
+ canvas_clear(c);canvas_set_color(c,ColorBlack);canvas_set_font(c,FontSecondary);
+ canvas_draw_str(c,2,7,m->header?m->header:"Enter text");
+ canvas_draw_frame(c,1,10,126,13);
+ const char* value=m->buffer?m->buffer:"";size_t n=strlen(value);
+ size_t start=n>19?n-19:0;char preview[21];strlcpy(preview,value+start,sizeof(preview));
+ canvas_set_font(c,FontPrimary);canvas_draw_str(c,4,20,preview);canvas_set_font(c,FontKeyboard);
+ for(uint8_t row=0;row<4;row++)for(uint8_t col=0;col<10;col++){
+  uint8_t x=2+col*12,y=29+row*9;char key=keyboard_key_at(m,row,col);
+  bool selected=m->row==row&&m->column==col;
+  if(selected){canvas_set_color(c,ColorBlack);canvas_draw_box(c,x,y,10,9);canvas_set_color(c,ColorWhite);}
+  else canvas_set_color(c,ColorBlack);
+  if(key==KB_PAGE)canvas_draw_str(c,x+2,y+7,"#");
+  else if(key==KB_SPACE)canvas_draw_line(c,x+2,y+5,x+8,y+5);
+  else if(key==KB_DELETE)canvas_draw_str(c,x+2,y+7,"<");
+  else if(key==KB_SAVE)canvas_draw_str(c,x+2,y+7,">");
+  else canvas_draw_glyph(c,x+2,y+7,m->uppercase?(char)toupper((unsigned char)key):key);
+ }
+ canvas_set_color(c,ColorBlack);
+}
+static void keyboard_input(View* view,InputEvent* event) {
+ LockboxKeyboardModel* m=view_get_model(view);
+ if(event->type==InputTypeShort){
+  switch(event->key){
+  case InputKeyUp:if(m->row>0)m->row--;break;
+  case InputKeyDown:if(m->row<3)m->row++;break;
+  case InputKeyLeft:m->column=m->column==0?9:m->column-1;break;
+  case InputKeyRight:m->column=(m->column+1)%10;break;
+  case InputKeyOk:{
+   char key=keyboard_key_at(m,m->row,m->column);
+   if(key==KB_PAGE){m->symbols=!m->symbols;m->uppercase=false;}
+   else if(key==KB_SPACE)keyboard_insert(m,' ');
+   else if(key==KB_DELETE){size_t n=strlen(m->buffer);if(n)m->buffer[n-1]='\0';m->clear_on_first=false;}
+   else if(key==KB_SAVE){if(m->callback&&strlen(m->buffer)>=m->minimum_length)m->callback(m->callback_context);}
+   else keyboard_insert(m,m->uppercase?(char)toupper((unsigned char)key):key);
+   break;
+  }
+  case InputKeyBack:view_commit_model(view,true);return;
+  default:break;
+  }
+  view_commit_model(view,true);
+ }else if(event->type==InputTypeLong&&event->key==InputKeyOk){m->uppercase=!m->uppercase;view_commit_model(view,true);}
+ else if(event->type==InputTypeLong&&event->key==InputKeyBack){if(m->buffer)memset(m->buffer,0,m->buffer_size);m->clear_on_first=false;view_commit_model(view,true);}
+ else if(event->type==InputTypeRepeat){
+  switch(event->key){case InputKeyUp:if(m->row>0)m->row--;break;case InputKeyDown:if(m->row<3)m->row++;break;case InputKeyLeft:m->column=m->column==0?9:m->column-1;break;case InputKeyRight:m->column=(m->column+1)%10;break;default:break;}
+  view_commit_model(view,true);
+ }
+}
+static LockboxKeyboard* lockbox_keyboard_alloc(void){
+ LockboxKeyboard* k=malloc(sizeof(LockboxKeyboard));furi_check(k);k->view=view_alloc();
+ view_set_context(k->view,k);view_allocate_model(k->view,ViewModelTypeLocking,sizeof(LockboxKeyboardModel));
+ view_set_draw_callback(k->view,keyboard_draw);view_set_input_callback(k->view,keyboard_input);return k;
+}
+static void lockbox_keyboard_free(LockboxKeyboard* k){if(k){view_free(k->view);free(k);}}
+static View* lockbox_keyboard_get_view(LockboxKeyboard* k){return k->view;}
+static void lockbox_keyboard_reset(LockboxKeyboard* k){
+ with_view_model(k->view,LockboxKeyboardModel * m,{
+  m->header="";m->buffer=NULL;m->buffer_size=0;m->minimum_length=1;
+  m->callback=NULL;m->callback_context=NULL;m->row=0;m->column=0;
+  m->clear_on_first=false;m->symbols=false;m->uppercase=false;
+ },true);
+}
+static void lockbox_keyboard_set_header_text(LockboxKeyboard* k,const char* header){
+ with_view_model(k->view,LockboxKeyboardModel * m,{m->header=header;},true);
+}
+static void lockbox_keyboard_set_minimum_length(LockboxKeyboard* k,size_t length){
+ with_view_model(k->view,LockboxKeyboardModel * m,{m->minimum_length=length;},true);
+}
+static void lockbox_keyboard_set_result_callback(LockboxKeyboard* k,LockboxKeyboardCallback callback,void* context,char* buffer,size_t size,bool clear){
+ with_view_model(k->view,LockboxKeyboardModel * m,{
+  m->callback=callback;m->callback_context=context;m->buffer=buffer;m->buffer_size=size;
+  m->clear_on_first=clear;m->row=0;m->column=0;m->symbols=false;m->uppercase=false;
+ },true);
+}
 
 static bool account_valid(const char* secret) {
     uint8_t decoded[40]; size_t n=0;
@@ -330,12 +439,12 @@ static bool navigation_callback(void* context) {
 
 static void begin_create(LockboxApp* app);
 
-static void set_password_callback(LockboxApp* app,TextInputCallback callback,const char* title) {
+static void set_password_callback(LockboxApp* app,LockboxKeyboardCallback callback,const char* title) {
     memset(app->password,0,sizeof(app->password));
-    text_input_reset(app->text_input);
-    text_input_set_header_text(app->text_input,title);
-    text_input_set_minimum_length(app->text_input,8);
-    text_input_set_result_callback(app->text_input,callback,app,app->password,sizeof(app->password),true);
+    lockbox_keyboard_reset(app->text_input);
+    lockbox_keyboard_set_header_text(app->text_input,title);
+    lockbox_keyboard_set_minimum_length(app->text_input,8);
+    lockbox_keyboard_set_result_callback(app->text_input,callback,app,app->password,sizeof(app->password),true);
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
 }
 
@@ -428,14 +537,14 @@ static void label_done(void* context) {
     app->saved_password_buffer[0]='\0';
     app->secret_buffer[0]='\0';
     if(app->entry_kind==ENTRY_TOTP) {
-        text_input_reset(app->text_input);
-        text_input_set_header_text(app->text_input,"Base32 setup key");
-        text_input_set_result_callback(app->text_input,secret_done,app,app->secret_buffer,sizeof(app->secret_buffer),true);
+        lockbox_keyboard_reset(app->text_input);
+        lockbox_keyboard_set_header_text(app->text_input,"Base32 setup key");
+        lockbox_keyboard_set_result_callback(app->text_input,secret_done,app,app->secret_buffer,sizeof(app->secret_buffer),true);
     } else {
-        text_input_reset(app->text_input);
-        text_input_set_minimum_length(app->text_input,0);
-        text_input_set_header_text(app->text_input,"Username (optional)");
-        text_input_set_result_callback(app->text_input,username_done,app,app->username_buffer,sizeof(app->username_buffer),true);
+        lockbox_keyboard_reset(app->text_input);
+        lockbox_keyboard_set_minimum_length(app->text_input,0);
+        lockbox_keyboard_set_header_text(app->text_input,"Username (optional)");
+        lockbox_keyboard_set_result_callback(app->text_input,username_done,app,app->username_buffer,sizeof(app->username_buffer),true);
     }
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
 }
@@ -443,10 +552,10 @@ static void label_done(void* context) {
 static void username_done(void* context) {
     LockboxApp* app=context;
     if(!field_safe(app->username_buffer)) { status_show(app,"LOCKBOX","Invalid username"); return; }
-    text_input_reset(app->text_input);
-    text_input_set_minimum_length(app->text_input,1);
-    text_input_set_header_text(app->text_input,"Password");
-    text_input_set_result_callback(app->text_input,saved_password_done,app,app->saved_password_buffer,sizeof(app->saved_password_buffer),true);
+    lockbox_keyboard_reset(app->text_input);
+    lockbox_keyboard_set_minimum_length(app->text_input,1);
+    lockbox_keyboard_set_header_text(app->text_input,"Password");
+    lockbox_keyboard_set_result_callback(app->text_input,saved_password_done,app,app->saved_password_buffer,sizeof(app->saved_password_buffer),true);
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
 }
 
@@ -456,10 +565,10 @@ static void saved_password_done(void* context) {
         status_show(app,"LOCKBOX","Invalid password"); return;
     }
     if(app->entry_kind==ENTRY_COMBO) {
-        text_input_reset(app->text_input);
-        text_input_set_minimum_length(app->text_input,1);
-        text_input_set_header_text(app->text_input,"Base32 setup key");
-        text_input_set_result_callback(app->text_input,secret_done,app,app->secret_buffer,sizeof(app->secret_buffer),true);
+        lockbox_keyboard_reset(app->text_input);
+        lockbox_keyboard_set_minimum_length(app->text_input,1);
+        lockbox_keyboard_set_header_text(app->text_input,"Base32 setup key");
+        lockbox_keyboard_set_result_callback(app->text_input,secret_done,app,app->secret_buffer,sizeof(app->secret_buffer),true);
         view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
     } else finish_entry(app);
 }
@@ -492,10 +601,10 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         if(type!=InputTypeShort || app->count>=MAX_ACCOUNTS) return;
         app->entry_kind=(uint8_t)(index==MENU_ADD_TOTP?ENTRY_TOTP:(index==MENU_ADD_PASSWORD?ENTRY_PASSWORD:ENTRY_COMBO));
         app->label_buffer[0]='\0';
-        text_input_reset(app->text_input);
-        text_input_set_minimum_length(app->text_input,1);
-        text_input_set_header_text(app->text_input,"Account name");
-        text_input_set_result_callback(app->text_input,label_done,app,app->label_buffer,sizeof(app->label_buffer),true);
+        lockbox_keyboard_reset(app->text_input);
+        lockbox_keyboard_set_minimum_length(app->text_input,1);
+        lockbox_keyboard_set_header_text(app->text_input,"Account name");
+        lockbox_keyboard_set_result_callback(app->text_input,label_done,app,app->label_buffer,sizeof(app->label_buffer),true);
         view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
         return;
     }
@@ -532,11 +641,11 @@ static void show_code(LockboxApp* app,size_t index) {
 static void lockbox_ui_init(LockboxApp* app) {
     app->dispatcher = view_dispatcher_alloc();
     app->menu = submenu_alloc();
-    app->text_input = text_input_alloc();
+    app->text_input = lockbox_keyboard_alloc();
 
     /* Detail and status widgets are allocated only when first needed. */
     view_dispatcher_add_view(app->dispatcher, VIEW_MENU, submenu_get_view(app->menu));
-    view_dispatcher_add_view(app->dispatcher, VIEW_TEXT, text_input_get_view(app->text_input));
+    view_dispatcher_add_view(app->dispatcher, VIEW_TEXT, lockbox_keyboard_get_view(app->text_input));
     view_dispatcher_set_event_callback_context(app->dispatcher, app);
     view_dispatcher_set_navigation_event_callback(app->dispatcher, navigation_callback);
     view_dispatcher_set_tick_event_callback(app->dispatcher, tick_callback, 1000);
@@ -555,7 +664,7 @@ static void lockbox_ui_deinit(LockboxApp* app) {
 
     if(app->status_view) widget_free(app->status_view);
     if(app->code_view) widget_free(app->code_view);
-    if(app->text_input) text_input_free(app->text_input);
+    if(app->text_input) lockbox_keyboard_free(app->text_input);
     if(app->menu) submenu_free(app->menu);
     if(app->dispatcher) view_dispatcher_free(app->dispatcher);
     if(app->gui) furi_record_close(RECORD_GUI);
