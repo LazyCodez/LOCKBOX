@@ -38,14 +38,21 @@ Only standard TOTP QR codes using SHA-1, six digits, and a 30-second period are 
 
 ## U2F security key
 
-LOCKBOX includes a **U2F Security Key** menu shortcut. Selecting it hands off to the native U2F app supplied by Unleashed firmware, then queues LOCKBOX to reopen when the U2F app exits.
+LOCKBOX now contains the ZeroFIDO USB FIDO implementation as a private library inside the
+same FAP. Selecting **U2F Security Key** stops and releases the LOCKBOX interface, runs the
+FIDO module in-process, and returns to a locked LOCKBOX screen when the module exits.
 
-This uses the firmware's USB security-key implementation rather than duplicating the low-level USB HID and cryptographic protocol inside the authenticator FAP. U2F therefore requires the firmware's U2F app and its supporting files to be present on the Flipper. Connect the Flipper to the computer by USB, select **U2F Security Key** in LOCKBOX, and approve each sign-in request on the Flipper.
+The integrated module supports USB HID, legacy U2F and FIDO2. Its credential store and PIN
+state are separate from the encrypted LOCKBOX TOTP vault. Automatic approval is disabled.
+The TOTP vault is relocked when returning from the FIDO module.
 
-This is a firmware-app handoff, not an independently implemented U2F stack inside LOCKBOX. The TOTP vault remains separate and PIN-protected.
+This integration is experimental until the Unleashed build succeeds and USB registration and
+authentication have been tested on a physical Flipper Zero. Keep backup sign-in methods and
+do not rely on an untested security key for an important account.
 
-- [Flipper Zero U2F instructions](https://docs.flipper.net/zero/u2f)
-- [Unleashed app documentation](https://wiki.unleashedflip.com/apps/)
+Upstream implementation: [ZeroFIDO](https://github.com/MinorGlitch/zerofido), Copyright
+(C) 2026 Alex Stoyanov, GPL-3.0-or-later. See `THIRD_PARTY_NOTICES.md`.
+
 
 ## Security notes and known limitations
 
