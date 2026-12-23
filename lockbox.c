@@ -168,6 +168,9 @@ static bool keyboard_input(InputEvent* event,void* context) {
  else if(event->type==InputTypeRepeat){
   switch(event->key){case InputKeyUp:if(m->row>0)m->row--;break;case InputKeyDown:if(m->row<3)m->row++;break;case InputKeyLeft:m->column=m->column==0?9:m->column-1;break;case InputKeyRight:m->column=(m->column+1)%10;break;default:break;}
   view_commit_model(view,true);
+ }else{
+  /* Release the locking model for unused press/release events too. */
+  view_commit_model(view,false);
  }
  return true;
 }
