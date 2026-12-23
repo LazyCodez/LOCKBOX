@@ -1,0 +1,3 @@
+[submodule "lib/zerofido"]
+	path = lib/zerofido
+	url = https://github.com/MinorGlitch/zerofido.git

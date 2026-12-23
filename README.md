@@ -84,3 +84,15 @@ Then open **Apps → Tools → Lockbox**.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+
+## FIDO/U2F integration
+
+LOCKBOX vendors ZeroFIDO as a pinned Git submodule under `lib/zerofido`, built as a
+private library inside the LOCKBOX FAP. ZeroFIDO is Copyright (C) 2026 Alex Stoyanov and
+licensed under GPL-3.0-or-later. See `THIRD_PARTY_NOTICES.md` and the vendored source
+licence. The USB-only profile is used; NFC and automatic request approval are disabled.
+
+The FIDO module has its own credential store and PIN state, separate from the encrypted
+LOCKBOX TOTP vault. Returning from FIDO relocks the TOTP vault. This integration remains
+experimental until CI and physical-device USB tests pass.

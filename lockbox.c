@@ -7,12 +7,14 @@
 #include <gui/modules/widget.h>
 #include <storage/storage.h>
 #include <input/input.h>
-#include <loader/loader.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "totp.h"
 #include "lockbox_crypto.h"
+
+/* ZeroFIDO is linked into this FAP as a private library. */
+extern int32_t zerofido_main(void* p);
 
 #define MAX_ACCOUNTS 12
 #define LABEL_LEN 25
@@ -37,6 +39,7 @@ typedef struct { char label[LABEL_LEN]; char secret[SECRET_LEN]; } Account;
 typedef enum { GateUnlock, GateCreate, GateConfirm } GateMode;
 typedef struct {
     ViewDispatcher* dispatcher;
+    Gui* gui;
     Submenu* menu;
     TextInput* text_input;
     Widget* code_view;
@@ -50,6 +53,7 @@ typedef struct {
     uint8_t blob[BLOB_MAX];
     size_t blob_length;
     bool showing_code;
+    bool launch_u2f;
     GateMode gate_mode;
 } LockboxApp;
 
@@ -291,25 +295,13 @@ static void secret_done(void* context) {
 }
 
 static void launch_u2f(LockboxApp* app) {
-    Loader* loader = furi_record_open(RECORD_LOADER);
-    FuriString* self_path = furi_string_alloc();
-    bool have_self = loader_get_application_launch_path(loader, self_path);
-
-    if(have_self) {
-        /* Exit LOCKBOX, launch the firmware's native U2F key, then return here. */
-        loader_enqueue_launch(loader, "u2f", NULL, LoaderDeferredLaunchFlagGui);
-        loader_enqueue_launch(
-            loader,
-            furi_string_get_cstr(self_path),
-            NULL,
-            LoaderDeferredLaunchFlagGui);
-        view_dispatcher_stop(app->dispatcher);
-    } else {
-        status_show(app, "LOCKBOX U2F", "Could not return to LOCKBOX");
-    }
-
-    furi_string_free(self_path);
-    furi_record_close(RECORD_LOADER);
+    /*
+     * Stop LOCKBOX's dispatcher first. The caller's main loop will release
+     * LOCKBOX's GUI views before entering ZeroFIDO, then recreate them after
+     * ZeroFIDO has shut down its USB transport and GUI resources.
+     */
+    app->launch_u2f = true;
+    view_dispatcher_stop(app->dispatcher);
 }
 
 static void menu_callback(void* context,InputType type,uint32_t index) {
@@ -351,43 +343,96 @@ static void show_code(LockboxApp* app,size_t index) {
     view_dispatcher_switch_to_view(app->dispatcher,VIEW_CODE);
 }
 
+static void lockbox_ui_init(LockboxApp* app) {
+    app->dispatcher = view_dispatcher_alloc();
+    app->menu = submenu_alloc();
+    app->text_input = text_input_alloc();
+    app->code_view = widget_alloc();
+    app->status_view = widget_alloc();
+
+    view_dispatcher_add_view(app->dispatcher, VIEW_MENU, submenu_get_view(app->menu));
+    view_dispatcher_add_view(app->dispatcher, VIEW_TEXT, text_input_get_view(app->text_input));
+    view_dispatcher_add_view(app->dispatcher, VIEW_CODE, widget_get_view(app->code_view));
+    view_dispatcher_add_view(app->dispatcher, VIEW_STATUS, widget_get_view(app->status_view));
+    view_dispatcher_set_event_callback_context(app->dispatcher, app);
+    view_dispatcher_set_navigation_event_callback(app->dispatcher, navigation_callback);
+    view_dispatcher_set_tick_event_callback(app->dispatcher, tick_callback, 1000);
+
+    app->gui = furi_record_open(RECORD_GUI);
+    view_dispatcher_attach_to_gui(app->dispatcher, app->gui, ViewDispatcherTypeFullscreen);
+}
+
+static void lockbox_ui_deinit(LockboxApp* app) {
+    if(app->dispatcher) {
+        view_dispatcher_remove_view(app->dispatcher, VIEW_MENU);
+        view_dispatcher_remove_view(app->dispatcher, VIEW_TEXT);
+        view_dispatcher_remove_view(app->dispatcher, VIEW_CODE);
+        view_dispatcher_remove_view(app->dispatcher, VIEW_STATUS);
+    }
+
+    if(app->status_view) widget_free(app->status_view);
+    if(app->code_view) widget_free(app->code_view);
+    if(app->text_input) text_input_free(app->text_input);
+    if(app->menu) submenu_free(app->menu);
+    if(app->dispatcher) view_dispatcher_free(app->dispatcher);
+    if(app->gui) furi_record_close(RECORD_GUI);
+
+    app->status_view = NULL;
+    app->code_view = NULL;
+    app->text_input = NULL;
+    app->menu = NULL;
+    app->dispatcher = NULL;
+    app->gui = NULL;
+}
+
 int32_t lockbox_app(void* p) {
     UNUSED(p);
-    LockboxApp* app=malloc(sizeof(LockboxApp));
+    LockboxApp* app = malloc(sizeof(LockboxApp));
     furi_check(app);
-    memset(app,0,sizeof(LockboxApp));
-    app->storage=furi_record_open(RECORD_STORAGE);
-    app->dispatcher=view_dispatcher_alloc();
-    app->menu=submenu_alloc();
-    app->text_input=text_input_alloc();
-    app->code_view=widget_alloc();
-    app->status_view=widget_alloc();
-    view_dispatcher_add_view(app->dispatcher,VIEW_MENU,submenu_get_view(app->menu));
-    view_dispatcher_add_view(app->dispatcher,VIEW_TEXT,text_input_get_view(app->text_input));
-    view_dispatcher_add_view(app->dispatcher,VIEW_CODE,widget_get_view(app->code_view));
-    view_dispatcher_add_view(app->dispatcher,VIEW_STATUS,widget_get_view(app->status_view));
-    view_dispatcher_set_event_callback_context(app->dispatcher,app);
-    view_dispatcher_set_navigation_event_callback(app->dispatcher,navigation_callback);
-    view_dispatcher_set_tick_event_callback(app->dispatcher,tick_callback,1000);
-    Gui* gui=furi_record_open(RECORD_GUI);
-    view_dispatcher_attach_to_gui(app->dispatcher,gui,ViewDispatcherTypeFullscreen);
+    memset(app, 0, sizeof(LockboxApp));
+    app->storage = furi_record_open(RECORD_STORAGE);
 
-    if(storage_file_exists(app->storage,ENCRYPTED_FILE)) {
-        if(load_encrypted(app)) set_password_callback(app,unlock_done,"Enter LOCKBOX PIN");
-        else status_show(app,"LOCKBOX","Encrypted file is damaged");
+    lockbox_ui_init(app);
+    if(storage_file_exists(app->storage, ENCRYPTED_FILE)) {
+        if(load_encrypted(app)) set_password_callback(app, unlock_done, "Enter LOCKBOX PIN");
+        else status_show(app, "LOCKBOX", "Encrypted file is damaged");
     } else {
-        if(!load_legacy_accounts(app)) status_show(app,"LOCKBOX","Legacy data could not be read");
+        if(!load_legacy_accounts(app)) status_show(app, "LOCKBOX", "Legacy data could not be read");
         else begin_create(app);
     }
-    view_dispatcher_run(app->dispatcher);
-    view_dispatcher_remove_view(app->dispatcher,VIEW_MENU);
-    view_dispatcher_remove_view(app->dispatcher,VIEW_TEXT);
-    view_dispatcher_remove_view(app->dispatcher,VIEW_CODE);
-    view_dispatcher_remove_view(app->dispatcher,VIEW_STATUS);
-    widget_free(app->status_view); widget_free(app->code_view);
-    text_input_free(app->text_input); submenu_free(app->menu);
-    view_dispatcher_free(app->dispatcher);
-    furi_record_close(RECORD_GUI); furi_record_close(RECORD_STORAGE);
-    memset(app,0,sizeof(LockboxApp)); free(app);
+
+    while(true) {
+        view_dispatcher_run(app->dispatcher);
+        if(!app->launch_u2f) break;
+
+        app->launch_u2f = false;
+        lockbox_ui_deinit(app);
+
+        /* Run the real USB HID FIDO/U2F implementation inside this FAP. */
+        (void)zerofido_main(NULL);
+
+        /*
+         * Re-lock LOCKBOX after returning from the security-key module.
+         * Keep the encrypted blob, but wipe the decrypted accounts and key.
+         */
+        memset(app->accounts, 0, sizeof(app->accounts));
+        memset(app->key, 0, sizeof(app->key));
+        memset(app->password, 0, sizeof(app->password));
+        memset(app->first_password, 0, sizeof(app->first_password));
+        app->count = 0;
+        app->showing_code = false;
+
+        lockbox_ui_init(app);
+        if(load_encrypted(app)) {
+            set_password_callback(app, unlock_done, "Enter LOCKBOX PIN");
+        } else {
+            status_show(app, "LOCKBOX", "Could not reload encrypted vault");
+        }
+    }
+
+    lockbox_ui_deinit(app);
+    furi_record_close(RECORD_STORAGE);
+    memset(app, 0, sizeof(LockboxApp));
+    free(app);
     return 0;
 }

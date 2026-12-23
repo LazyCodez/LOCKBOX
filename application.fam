@@ -1,12 +1,35 @@
+import os
+
 App(
     appid="lockbox",
     name="Lockbox",
     apptype=FlipperAppType.EXTERNAL,
     entry_point="lockbox_app",
-    stack_size=8 * 1024,
-    fap_version=(1, 0),
+    stack_size=12 * 1024,
+    fap_version=(1, 1),
     fap_category="Tools",
-    fap_description="Offline authenticator for time-based one-time passwords.",
+    fap_description="Encrypted TOTP authenticator and USB U2F security key.",
     fap_author="LazyCodez",
     fap_weburl="https://github.com/LazyCodez/LOCKBOX",
+    requires=["gui", "storage", "notification"],
+    fap_private_libs=[
+        Lib(
+            name="zerofido",
+            fap_include_paths=["src"],
+            sources=[
+                "src/**/*.c",
+                "!src/transport/nfc_*.c",
+                "!src/zerofido_usb_diagnostics.c",
+            ],
+            cdefines=[
+                "ZF_USB_ONLY=1",
+                "ZF_RELEASE_DIAGNOSTICS=0",
+                "ZF_USB_DIAGNOSTICS=0",
+                "ZF_AUTO_ACCEPT_REQUESTS=0",
+                "ZF_DEV_SCREENSHOT=0",
+                "ZF_DEV_FIDO2_1=0",
+                "ZF_PACKED_ATTESTATION=1",
+            ],
+        ),
+    ],
 )
