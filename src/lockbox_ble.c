@@ -179,7 +179,7 @@ static void lockbox_ble_profile_get_gap_config(
     config->adv_service.Service_UUID_16 = HUMAN_INTERFACE_DEVICE_SERVICE_UUID;
     config->appearance_char = GAP_APPEARANCE_KEYBOARD;
     config->bonding_mode = true;
-    config->pairing_method = GapPairingNoInputNoOutput;
+    config->pairing_method = GapPairingPinCodeVerifyYesNo;
     config->conn_param.conn_int_min = 0x0006;
     config->conn_param.conn_int_max = 0x0024;
     config->conn_param.slave_latency = 0;
