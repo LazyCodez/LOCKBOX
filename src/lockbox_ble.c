@@ -257,7 +257,19 @@ static const FuriHalBleProfileTemplate lockbox_ble_profile_template = {
 
 static void lockbox_ble_status_changed(BtStatus status, void* context) {
     LockboxBleKeyboard* keyboard = context;
+    if(!keyboard) return;
+
     keyboard->connected = (status == BtStatusConnected);
+
+    /*
+     * Some firmware builds leave a custom BLE profile idle after the central
+     * disconnects. Keep the HID keyboard discoverable while LOCKBOX is active.
+     * The callback runs on the BT service thread, the same context used by the
+     * service to apply advertising settings.
+     */
+    if(status == BtStatusOff && keyboard->profile) {
+        furi_hal_bt_start_advertising();
+    }
 }
 
 LockboxBleKeyboard* lockbox_ble_keyboard_start(void) {
@@ -276,6 +288,7 @@ LockboxBleKeyboard* lockbox_ble_keyboard_start(void) {
         return NULL;
     }
 
+    /* Register before advertising so the first state transition is not missed. */
     bt_set_status_changed_callback(keyboard->bt, lockbox_ble_status_changed, keyboard);
     furi_hal_bt_start_advertising();
     return keyboard;
