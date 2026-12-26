@@ -32,7 +32,7 @@ bool lockbox_base32_decode(const char* in,uint8_t* out,size_t cap,size_t* outlen
 
     for(const char* p=in;*p;p++) {
         unsigned char ch=(unsigned char)*p;
-        if(ch==' ' || ch=='-' || ch=='\\t') continue;
+        if(ch==' ' || ch=='-' || ch=='\t') continue;
         if(ch=='=') {
             pad=true;
             padding++;
