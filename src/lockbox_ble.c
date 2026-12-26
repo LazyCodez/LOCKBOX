@@ -13,7 +13,7 @@
 #include <stdio.h>
 
 #define LOCKBOX_HID_REPORT_LENGTH 8
-#define LOCKBOX_HID_ATTRIBUTE_COUNT 12
+#define LOCKBOX_HID_ATTRIBUTE_COUNT 13
 
 typedef struct {
     FuriHalBleProfileBase base;
@@ -79,7 +79,7 @@ static bool lockbox_report_reference_callback(
     return false;
 }
 
-static const BleGattCharacteristicDescriptorParams lockbox_report_reference_descriptor = {
+static BleGattCharacteristicDescriptorParams lockbox_report_reference_descriptor = {
     .uuid.Char_UUID_16 = REPORT_REFERENCE_DESCRIPTOR_UUID,
     .data_callback.fn = lockbox_report_reference_callback,
     .data_callback.context = NULL,
@@ -145,7 +145,7 @@ static const BleGattCharacteristicParams lockbox_control_point_characteristic = 
 
 static const BleGattCharacteristicParams lockbox_input_report_characteristic = {
     .name = "Keyboard Input Report",
-    .descriptor_params = (BleGattCharacteristicDescriptorParams*)&lockbox_report_reference_descriptor,
+    .descriptor_params = &lockbox_report_reference_descriptor,
     .data_prop_type = FlipperGattCharacteristicDataFixed,
     .data.fixed.ptr = lockbox_zero_report,
     .data.fixed.length = LOCKBOX_HID_REPORT_LENGTH,
@@ -183,12 +183,14 @@ static void lockbox_ble_profile_get_gap_config(
         furi_hal_version_get_name_ptr());
 }
 
+static const FuriHalBleProfileTemplate lockbox_ble_profile_template;
+
 static FuriHalBleProfileBase* lockbox_ble_profile_start(FuriHalBleProfileParams profile_params) {
     UNUSED(profile_params);
     LockboxBleProfile* profile = calloc(1, sizeof(LockboxBleProfile));
     if(!profile) return NULL;
 
-    profile->base.config = NULL;
+    profile->base.config = &lockbox_ble_profile_template;
     if(!ble_gatt_service_add(
            UUID_TYPE_16,
            &lockbox_hid_service_uuid,
