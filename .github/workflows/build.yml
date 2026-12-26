@@ -15,7 +15,7 @@ jobs:
 
       - name: Run TOTP and Base32 tests
         run: |
-          cc -std=c11 -Wall -Wextra -Werror -I. totp.c tests/test_totp.c -o test_totp
+          cc -std=c11 -Wall -Wextra -Werror -I. totp.c -x c tests/test_totp.test -o test_totp
           ./test_totp
 
   build:
