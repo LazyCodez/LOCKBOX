@@ -2,7 +2,7 @@
 #include <furi_hal.h>
 #include <furi_hal_usb.h>
 #include <furi_hal_usb_hid.h>
-#include "lockbox_ble.h"
+#include "src/lockbox_ble.h"
 #include <usb_hid.h>
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
