@@ -5,7 +5,7 @@
 #include <furi_hal_bt.h>
 #include <bt/bt_service/bt.h>
 #include <furi_ble/profile_interface.h>
-#include <extra_services/hid_service.h>
+#include "lockbox_hid_service.h"
 #include <furi_ble/gatt.h>
 
 #include <stdlib.h>
@@ -18,7 +18,7 @@
 
 typedef struct {
     FuriHalBleProfileBase base;
-    BleServiceHid* hid;
+    LockboxBleServiceHid* hid;
     uint8_t keyboard_report[LOCKBOX_HID_REPORT_LEN];
 } LockboxBleProfile;
 
@@ -58,28 +58,28 @@ static FuriHalBleProfileBase* lockbox_profile_start(FuriHalBleProfileParams para
     if(!profile) return NULL;
 
     profile->base.config = &lockbox_profile_template;
-    profile->hid = ble_svc_hid_start();
+    profile->hid = lockbox_hid_service_start();
     if(!profile->hid) {
         free(profile);
         return NULL;
     }
 
-    if(!ble_svc_hid_update_report_map(
+    if(!lockbox_hid_service_update_report_map(
            profile->hid, lockbox_report_map, sizeof(lockbox_report_map))) {
-        ble_svc_hid_stop(profile->hid);
+        lockbox_hid_service_stop(profile->hid);
         free(profile);
         return NULL;
     }
 
     uint8_t info[4] = {0x01, 0x01, 0x00, 0x03};
-    ble_svc_hid_update_info(profile->hid, info);
+    lockbox_hid_service_update_info(profile->hid, info);
     return &profile->base;
 }
 
 static void lockbox_profile_stop(FuriHalBleProfileBase* base) {
     if(!base) return;
     LockboxBleProfile* profile = (LockboxBleProfile*)base;
-    if(profile->hid) ble_svc_hid_stop(profile->hid);
+    if(profile->hid) lockbox_hid_service_stop(profile->hid);
     free(profile);
 }
 
@@ -140,7 +140,7 @@ void lockbox_ble_keyboard_stop(LockboxBleKeyboard* keyboard) {
         if(keyboard->profile) {
             LockboxBleProfile* profile = (LockboxBleProfile*)keyboard->profile;
             memset(profile->keyboard_report, 0, sizeof(profile->keyboard_report));
-            ble_svc_hid_update_input_report(
+            lockbox_hid_service_update_input_report(
                 profile->hid, 0, profile->keyboard_report, sizeof(profile->keyboard_report));
         }
         bt_disconnect(keyboard->bt);
@@ -178,7 +178,7 @@ bool lockbox_ble_keyboard_type(
         memset(profile->keyboard_report, 0, sizeof(profile->keyboard_report));
         profile->keyboard_report[0] = mapped >> 8;
         profile->keyboard_report[2] = usage;
-        if(!ble_svc_hid_update_input_report(
+        if(!lockbox_hid_service_update_input_report(
                profile->hid, 0, profile->keyboard_report, sizeof(profile->keyboard_report))) {
             typed = false;
             break;
@@ -186,7 +186,7 @@ bool lockbox_ble_keyboard_type(
         furi_delay_ms(25);
 
         memset(profile->keyboard_report, 0, sizeof(profile->keyboard_report));
-        if(!ble_svc_hid_update_input_report(
+        if(!lockbox_hid_service_update_input_report(
                profile->hid, 0, profile->keyboard_report, sizeof(profile->keyboard_report))) {
             typed = false;
             break;
@@ -195,7 +195,7 @@ bool lockbox_ble_keyboard_type(
     }
 
     memset(profile->keyboard_report, 0, sizeof(profile->keyboard_report));
-    ble_svc_hid_update_input_report(
+    lockbox_hid_service_update_input_report(
         profile->hid, 0, profile->keyboard_report, sizeof(profile->keyboard_report));
     return typed;
 }
