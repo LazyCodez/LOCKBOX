@@ -12,6 +12,11 @@ App(
     requires=["gui", "storage", "notification", "bt"],
     fap_private_libs=[
         Lib(
+            name="lockbox_ble",
+            fap_include_paths=["src"],
+            sources=["src/lockbox_ble.c"],
+        ),
+        Lib(
             name="zerofido",
             fap_include_paths=["src"],
             sources=[
