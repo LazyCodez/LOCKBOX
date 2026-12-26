@@ -9,7 +9,7 @@ App(
     fap_description="Encrypted TOTP authenticator and USB U2F security key.",
     fap_author="LazyCodez",
     fap_weburl="https://github.com/LazyCodez/LOCKBOX",
-    requires=["gui", "storage", "notification"],
+    requires=["gui", "storage", "notification", "bt"],
     fap_private_libs=[
         Lib(
             name="zerofido",
