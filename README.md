@@ -26,7 +26,7 @@ LOCKBOX brings time-based one-time passwords (TOTP) and USB FIDO authentication 
 | USB security key | Integrated ZeroFIDO implementation for USB HID FIDO authentication |
 | Vault relocking | Returning from the FIDO module returns LOCKBOX to its locked screen |
 | Password manager | Password-only, TOTP-only, and combined password + TOTP entries |
-| USB keyboard typing | Deliberately type a saved username or password over USB HID |
+| USB keyboard typing | Deliberately type a saved username or password over USB HID |\n| Bluetooth keyboard typing | Pair the Flipper as a BLE HID keyboard and type credentials wirelessly |
 | QR setup helper | Decode standard authenticator QR codes locally on a Windows/Linux PC |
 
 The FIDO module has its own credential storage and PIN state. These are separate from the LOCKBOX TOTP vault.
@@ -79,12 +79,21 @@ The on-device entry keyboard includes a dedicated symbols page, including apostr
 
 ### Type credentials over USB
 
-On an entry with saved credentials, use **Type user** or **Type pass** to send that field as USB keyboard input. LOCKBOX does not type automatically when an entry is opened.
+On an entry with saved credentials, use **Type user** or **Type pass** to send that field as keyboard input. LOCKBOX does not type automatically when an entry is opened.
 
-- Before pressing a typing button, focus the correct username or password field on the connected computer.
+**Bluetooth (wireless):**
+1. Open LOCKBOX and unlock your vault. You can open LOCKBOX with no USB cable connected once the app is installed.
+2. Select **Connect Bluetooth keyboard** from the main menu.
+3. On the computer or phone, open Bluetooth settings and pair with **Control [Flipper name]**.
+4. Return to the account and press **Type user** or **Type pass**. When the Bluetooth keyboard is connected, LOCKBOX sends the text over BLE.
+5. Select **Disconnect Bluetooth keyboard** when finished.
+
+**USB fallback:** If Bluetooth has not been enabled in LOCKBOX, the existing USB typing behaviour remains available.
+
+- Before pressing a typing button, focus the correct username or password field on the receiving device.
 - Only type credentials into a device and website you trust.
-- The USB keyboard uses a US keyboard mapping. Some punctuation may appear differently if the computer is configured for another keyboard layout.
-- The typing feature requires a USB data connection and a connected host. It does not copy credentials to the clipboard.
+- The keyboard uses HID keycodes. The receiving device's keyboard layout affects how punctuation appears.
+- LOCKBOX only sends credentials after you deliberately press a typing button. It does not copy credentials to the clipboard.
 
 
 ## Adding accounts with a QR code
