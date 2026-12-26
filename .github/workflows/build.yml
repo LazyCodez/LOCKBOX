@@ -7,6 +7,17 @@ on:
   workflow_dispatch:
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run TOTP and Base32 tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -I. totp.c tests/test_totp.c -o test_totp
+          ./test_totp
+
   build:
     runs-on: ubuntu-latest
     steps:
