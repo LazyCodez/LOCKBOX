@@ -122,14 +122,18 @@ LockboxBleKeyboard* lockbox_ble_keyboard_start(void) {
 
     keyboard->bt = furi_record_open(RECORD_BT);
     bt_keys_storage_set_storage_path(keyboard->bt, "/ext/apps_data/lockbox/.bt_hid.keys");
+
+    /* Register before profile startup so an early connection-state transition
+       cannot be missed while the HID profile is being installed. */
+    bt_set_status_changed_callback(keyboard->bt, lockbox_ble_status_changed, keyboard);
     keyboard->profile = bt_profile_start(keyboard->bt, &lockbox_profile_template, NULL);
     if(!keyboard->profile) {
+        bt_set_status_changed_callback(keyboard->bt, NULL, NULL);
         bt_keys_storage_set_default_path(keyboard->bt);
         furi_record_close(RECORD_BT);
         free(keyboard);
         return NULL;
     }
-    bt_set_status_changed_callback(keyboard->bt, lockbox_ble_status_changed, keyboard);
     return keyboard;
 }
 
