@@ -6,6 +6,7 @@
 #include <bt/bt_service/bt.h>
 #include <furi_ble/profile_interface.h>
 #include <extra_services/hid_service.h>
+#include <ble/ble.h>
 
 #include <stdlib.h>
 #include <string.h>
