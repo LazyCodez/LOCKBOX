@@ -9,6 +9,31 @@
 
 #define TAG "BleHid"
 
+/* Bluetooth SIG Human Interface Device service and characteristic UUIDs.
+   These values are normally supplied by the firmware's private BLE headers,
+   which are not exposed to third-party FAP builds. */
+#ifndef HUMAN_INTERFACE_DEVICE_SERVICE_UUID
+#define HUMAN_INTERFACE_DEVICE_SERVICE_UUID 0x1812
+#endif
+#ifndef HID_INFORMATION_CHAR_UUID
+#define HID_INFORMATION_CHAR_UUID 0x2A4A
+#endif
+#ifndef REPORT_MAP_CHAR_UUID
+#define REPORT_MAP_CHAR_UUID 0x2A4B
+#endif
+#ifndef HID_CONTROL_POINT_CHAR_UUID
+#define HID_CONTROL_POINT_CHAR_UUID 0x2A4C
+#endif
+#ifndef REPORT_CHAR_UUID
+#define REPORT_CHAR_UUID 0x2A4D
+#endif
+#ifndef PROTOCOL_MODE_CHAR_UUID
+#define PROTOCOL_MODE_CHAR_UUID 0x2A4E
+#endif
+#ifndef REPORT_REFERENCE_DESCRIPTOR_UUID
+#define REPORT_REFERENCE_DESCRIPTOR_UUID 0x2908
+#endif
+
 #define BLE_SVC_HID_REPORT_MAP_MAX_LEN (255)
 #define BLE_SVC_HID_REPORT_MAX_LEN     (255)
 #define BLE_SVC_HID_REPORT_REF_LEN     (2)
