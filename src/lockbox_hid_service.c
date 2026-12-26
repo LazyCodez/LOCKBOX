@@ -160,9 +160,11 @@ struct LockboxBleServiceHid {
 static BleEventAckStatus lockbox_hid_service_event_handler(void* event, void* context) {
     UNUSED(event);
     UNUSED(context);
-    /* LOCKBOX currently registers only this HID service handler in its profile.
-       Allow the BLE stack to process GATT writes and notification subscriptions. */
-    return BleEventAckFlowEnable;
+    /* Do not consume GAP connection/disconnection events here. Returning
+       NotAck lets the firmware's GAP dispatcher update BtStatus and notify
+       LOCKBOX's connection callback. The GATT stack handles HID writes and
+       notification subscriptions itself. */
+    return BleEventNotAck;
 }
 
 LockboxBleServiceHid* lockbox_hid_service_start(void) {
