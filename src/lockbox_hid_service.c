@@ -1,7 +1,6 @@
 #include "lockbox_hid_service.h"
 
 #include <furi_hal_bt.h>
-#include <ble/ble.h>
 #include <furi_ble/event_dispatcher.h>
 #include <furi_ble/gatt.h>
 
@@ -159,27 +158,11 @@ struct LockboxBleServiceHid {
 };
 
 static BleEventAckStatus lockbox_hid_service_event_handler(void* event, void* context) {
-    LockboxBleServiceHid* hid_svc = context;
-    BleEventAckStatus result = BleEventNotAck;
-
-    hci_event_pckt* event_pckt = (hci_event_pckt*)(((hci_uart_pckt*)event)->data);
-    evt_blecore_aci* blecore_evt = (evt_blecore_aci*)event_pckt->data;
-
-    if(event_pckt->evt == HCI_VENDOR_SPECIFIC_DEBUG_EVT_CODE &&
-       blecore_evt->ecode == ACI_GATT_ATTRIBUTE_MODIFIED_VSEVT_CODE) {
-        aci_gatt_attribute_modified_event_rp0* attribute_modified =
-            (aci_gatt_attribute_modified_event_rp0*)blecore_evt->data;
-
-        /* Only claim writes belonging to this HID service. Other BLE services
-           must be allowed to receive their own GATT events. */
-        if(attribute_modified->Attr_Handle > hid_svc->svc_handle &&
-           attribute_modified->Attr_Handle <
-               hid_svc->svc_handle + BLE_SVC_HID_MAX_ATTR_RECORDS) {
-            result = BleEventAckFlowEnable;
-        }
-    }
-
-    return result;
+    UNUSED(event);
+    UNUSED(context);
+    /* LOCKBOX currently registers only this HID service handler in its profile.
+       Allow the BLE stack to process GATT writes and notification subscriptions. */
+    return BleEventAckFlowEnable;
 }
 
 LockboxBleServiceHid* lockbox_hid_service_start(void) {
