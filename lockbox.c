@@ -2,9 +2,7 @@
 #include <furi_hal.h>
 #include <furi_hal_usb.h>
 #include <furi_hal_usb_hid.h>
-#include <furi_hal_bt.h>
-#include <bt/bt_service/bt.h>
-#include <extra_profiles/hid_profile.h>
+#include "lockbox_ble.h"
 #include <usb_hid.h>
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
@@ -66,9 +64,7 @@ typedef struct {
     Widget* code_view;
     Widget* status_view;
     Storage* storage;
-    Bt* bt;
-    FuriHalBleProfileBase* ble_hid_profile;
-    bool ble_connected;
+    LockboxBleKeyboard* ble_keyboard;
     Account accounts[MAX_ACCOUNTS];
     size_t count, selected;
     char label_buffer[LABEL_LEN], secret_buffer[SECRET_LEN];
@@ -459,58 +455,22 @@ static bool type_text_over_usb(const char* value) {
     return typed;
 }
 
-static void bluetooth_status_changed(BtStatus status,void* context) {
-    LockboxApp* app=context;
-    app->ble_connected=(status==BtStatusConnected);
-}
-
 static bool bluetooth_keyboard_start(LockboxApp* app) {
-    if(app->ble_hid_profile) return true;
-    app->bt=furi_record_open(RECORD_BT);
-    bt_disconnect(app->bt);
-    furi_delay_ms(200);
+    if(app->ble_keyboard) return true;
     storage_common_mkdir(app->storage,DATA_DIR);
-    bt_keys_storage_set_storage_path(app->bt,APP_DATA_PATH(".bt_hid.keys"));
-    app->ble_hid_profile=bt_profile_start(app->bt,ble_profile_hid,NULL);
-    if(!app->ble_hid_profile) {
-        bt_keys_storage_set_default_path(app->bt);
-        furi_record_close(RECORD_BT);
-        app->bt=NULL;
-        return false;
-    }
-    app->ble_connected=false;
-    bt_set_status_changed_callback(app->bt,bluetooth_status_changed,app);
-    furi_hal_bt_start_advertising();
-    return true;
+    app->ble_keyboard=lockbox_ble_keyboard_start();
+    return app->ble_keyboard!=NULL;
 }
 
 static void bluetooth_keyboard_stop(LockboxApp* app) {
-    if(!app->bt || !app->ble_hid_profile) return;
-    bt_set_status_changed_callback(app->bt,NULL,NULL);
-    ble_profile_hid_kb_release_all(app->ble_hid_profile);
-    bt_disconnect(app->bt);
-    furi_delay_ms(200);
-    bt_keys_storage_set_default_path(app->bt);
-    bt_profile_restore_default(app->bt);
-    furi_record_close(RECORD_BT);
-    app->bt=NULL;
-    app->ble_hid_profile=NULL;
-    app->ble_connected=false;
+    if(app->ble_keyboard) {
+        lockbox_ble_keyboard_stop(app->ble_keyboard);
+        app->ble_keyboard=NULL;
+    }
 }
 
 static bool type_text_over_bluetooth(LockboxApp* app,const char* value) {
-    if(!app->ble_hid_profile || !app->ble_connected) return false;
-    bool typed=true;
-    for(const char* p=value;*p;p++) {
-        uint16_t key=lockbox_uk_ascii_to_key(*p);
-        if(key==HID_KEYBOARD_NONE) { typed=false; continue; }
-        if(!ble_profile_hid_kb_press(app->ble_hid_profile,key)) { typed=false; break; }
-        furi_delay_ms(15);
-        if(!ble_profile_hid_kb_release(app->ble_hid_profile,key)) { typed=false; break; }
-        furi_delay_ms(15);
-    }
-    ble_profile_hid_kb_release_all(app->ble_hid_profile);
-    return typed;
+    return lockbox_ble_keyboard_type(app->ble_keyboard,value,lockbox_uk_ascii_to_key);
 }
 
 static void detail_button_callback(GuiButtonType button, InputType type, void* context) {
@@ -522,10 +482,10 @@ static void detail_button_callback(GuiButtonType button, InputType type, void* c
         code_refresh(app);
     } else if(button==GuiButtonTypeCenter && a->username[0]) {
         bool ok;
-        if(app->ble_hid_profile) {
+        if(app->ble_keyboard) {
             ok=type_text_over_bluetooth(app,a->username);
             status_show(app,"LOCKBOX",ok?"Username typed over BLE":
-                        (app->ble_connected?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
+                        (lockbox_ble_keyboard_is_connected(app->ble_keyboard)?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
         } else {
             ok=type_text_over_usb(a->username);
             status_show(app,"LOCKBOX",ok?"Username typed":"USB keyboard unavailable");
@@ -845,7 +805,7 @@ static void menu_rebuild(LockboxApp* app) {
     submenu_add_item_ex(app->menu,"+ Add 2FA only",MENU_ADD_TOTP,menu_callback,app);
     submenu_add_item_ex(app->menu,"+ Add password",MENU_ADD_PASSWORD,menu_callback,app);
     submenu_add_item_ex(app->menu,"+ Add password + 2FA",MENU_ADD_COMBO,menu_callback,app);
-    submenu_add_item_ex(app->menu,app->ble_hid_profile?"Disconnect Bluetooth keyboard":"Connect Bluetooth keyboard",
+    submenu_add_item_ex(app->menu,app->ble_keyboard?"Disconnect Bluetooth keyboard":"Connect Bluetooth keyboard",
                         MENU_BLUETOOTH,menu_callback,app);
     submenu_add_item_ex(app->menu,"U2F Security Key",MENU_U2F,menu_callback,app);
     for(size_t i=0;i<app->count;i++)
