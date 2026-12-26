@@ -97,7 +97,7 @@ static BleGattCharacteristicDescriptorParams lockbox_report_reference_descriptor
     .uuid_type = UUID_TYPE_16,
     .max_length = sizeof(lockbox_report_reference),
     .security_permissions = ATTR_PERMISSION_NONE,
-    .access_permissions = ATTR_ACCESS_READ,
+    .access_permissions = ATTR_ACCESS_READ_WRITE,
     .gatt_evt_mask = GATT_DONT_NOTIFY_EVENTS,
     .is_variable = CHAR_VALUE_LEN_CONSTANT,
 };
