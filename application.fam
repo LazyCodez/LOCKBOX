@@ -6,7 +6,7 @@ App(
     stack_size=16 * 1024,
     fap_version=(1, 1),
     fap_category="Tools",
-    fap_description="Encrypted TOTP authenticator and USB U2F security key.",
+    fap_description="Encrypted TOTP authenticator, USB U2F security key and USB/BLE keyboard.",
     fap_author="LazyCodez",
     fap_weburl="https://github.com/LazyCodez/LOCKBOX",
     requires=["gui", "storage", "notification", "bt"],
