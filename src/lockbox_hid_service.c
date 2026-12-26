@@ -1,5 +1,5 @@
 #include "lockbox_hid_service.h"
-#include "app_common.h" // IWYU pragma: keep
+
 #include <furi_hal_bt.h>
 #include <furi_ble/event_dispatcher.h>
 #include <furi_ble/gatt.h>
