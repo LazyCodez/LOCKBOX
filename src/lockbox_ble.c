@@ -20,15 +20,7 @@
 #define REPORT_CHAR_UUID 0x2A4D
 #define REPORT_REFERENCE_DESCRIPTOR_UUID 0x2908
 #define GAP_APPEARANCE_KEYBOARD 0x03C1
-#define UUID_TYPE_16 0x01
-#define PRIMARY_SERVICE 0x01
-#define CHAR_PROP_READ 0x02
-#define CHAR_PROP_WRITE_WITHOUT_RESP 0x04
-#define CHAR_PROP_NOTIFY 0x10
-#define ATTR_PERMISSION_NONE 0x00
 #define ATTR_ACCESS_READ 0x01
-#define GATT_DONT_NOTIFY_EVENTS 0x00
-#define GATT_NOTIFY_ATTRIBUTE_WRITE 0x01
 #define CHAR_VALUE_LEN_CONSTANT 0x00
 
 #define LOCKBOX_HID_REPORT_LENGTH 8
@@ -275,7 +267,7 @@ LockboxBleKeyboard* lockbox_ble_keyboard_start(void) {
     keyboard->bt = furi_record_open(RECORD_BT);
     bt_disconnect(keyboard->bt);
     furi_delay_ms(200);
-    bt_keys_storage_set_storage_path(keyboard->bt, APP_DATA_PATH(".bt_hid.keys"));
+    bt_keys_storage_set_storage_path(keyboard->bt, "/ext/apps_data/lockbox/.bt_hid.keys");
     keyboard->profile = bt_profile_start(keyboard->bt, &lockbox_ble_profile_template, NULL);
     if(!keyboard->profile) {
         bt_keys_storage_set_default_path(keyboard->bt);
