@@ -2,6 +2,9 @@
 #include <furi_hal.h>
 #include <furi_hal_usb.h>
 #include <furi_hal_usb_hid.h>
+#include <furi_hal_bt.h>
+#include <bt/bt_service/bt.h>
+#include <extra_profiles/hid_profile.h>
 #include <usb_hid.h>
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
@@ -38,7 +41,9 @@ extern int32_t zerofido_main(void* p);
 #define MENU_ADD_TOTP 0
 #define MENU_ADD_PASSWORD 1
 #define MENU_ADD_COMBO 2
-#define MENU_U2F 3
+#define MENU_BLUETOOTH 3
+#define MENU_U2F 4
+#define MENU_ACCOUNT_BASE 5
 #define ENTRY_TOTP 0
 #define ENTRY_PASSWORD 1
 #define ENTRY_COMBO 2
@@ -61,6 +66,9 @@ typedef struct {
     Widget* code_view;
     Widget* status_view;
     Storage* storage;
+    Bt* bt;
+    FuriHalBleProfileBase* ble_hid_profile;
+    bool ble_connected;
     Account accounts[MAX_ACCOUNTS];
     size_t count, selected;
     char label_buffer[LABEL_LEN], secret_buffer[SECRET_LEN];
@@ -87,6 +95,9 @@ static void launch_u2f(LockboxApp* app);
 static void username_done(void* context);
 static void saved_password_done(void* context);
 static void finish_entry(LockboxApp* app);
+static bool bluetooth_keyboard_start(LockboxApp* app);
+static void bluetooth_keyboard_stop(LockboxApp* app);
+static bool type_text_over_bluetooth(LockboxApp* app,const char* value);
 static void change_password_done(void* context);
 static void entry_menu_callback(void* context,InputType type,uint32_t index);
 
@@ -448,6 +459,60 @@ static bool type_text_over_usb(const char* value) {
     return typed;
 }
 
+static void bluetooth_status_changed(BtStatus status,void* context) {
+    LockboxApp* app=context;
+    app->ble_connected=(status==BtStatusConnected);
+}
+
+static bool bluetooth_keyboard_start(LockboxApp* app) {
+    if(app->ble_hid_profile) return true;
+    app->bt=furi_record_open(RECORD_BT);
+    bt_disconnect(app->bt);
+    furi_delay_ms(200);
+    storage_common_mkdir(app->storage,DATA_DIR);
+    bt_keys_storage_set_storage_path(app->bt,APP_DATA_PATH(".bt_hid.keys"));
+    app->ble_hid_profile=bt_profile_start(app->bt,ble_profile_hid,NULL);
+    if(!app->ble_hid_profile) {
+        bt_keys_storage_set_default_path(app->bt);
+        furi_record_close(RECORD_BT);
+        app->bt=NULL;
+        return false;
+    }
+    app->ble_connected=false;
+    bt_set_status_changed_callback(app->bt,bluetooth_status_changed,app);
+    furi_hal_bt_start_advertising();
+    return true;
+}
+
+static void bluetooth_keyboard_stop(LockboxApp* app) {
+    if(!app->bt || !app->ble_hid_profile) return;
+    bt_set_status_changed_callback(app->bt,NULL,NULL);
+    ble_profile_hid_kb_release_all(app->ble_hid_profile);
+    bt_disconnect(app->bt);
+    furi_delay_ms(200);
+    bt_keys_storage_set_default_path(app->bt);
+    bt_profile_restore_default(app->bt);
+    furi_record_close(RECORD_BT);
+    app->bt=NULL;
+    app->ble_hid_profile=NULL;
+    app->ble_connected=false;
+}
+
+static bool type_text_over_bluetooth(LockboxApp* app,const char* value) {
+    if(!app->ble_hid_profile || !app->ble_connected) return false;
+    bool typed=true;
+    for(const char* p=value;*p;p++) {
+        uint16_t key=lockbox_uk_ascii_to_key(*p);
+        if(key==HID_KEYBOARD_NONE) { typed=false; continue; }
+        if(!ble_profile_hid_kb_press(app->ble_hid_profile,key)) { typed=false; break; }
+        furi_delay_ms(15);
+        if(!ble_profile_hid_kb_release(app->ble_hid_profile,key)) { typed=false; break; }
+        furi_delay_ms(15);
+    }
+    ble_profile_hid_kb_release_all(app->ble_hid_profile);
+    return typed;
+}
+
 static void detail_button_callback(GuiButtonType button, InputType type, void* context) {
     LockboxApp* app=context;
     if(type!=InputTypeShort || app->selected>=app->count) return;
@@ -456,11 +521,25 @@ static void detail_button_callback(GuiButtonType button, InputType type, void* c
         app->password_revealed=!app->password_revealed;
         code_refresh(app);
     } else if(button==GuiButtonTypeCenter && a->username[0]) {
-        bool ok=type_text_over_usb(a->username);
-        status_show(app,"LOCKBOX",ok?"Username typed":"USB keyboard unavailable");
+        bool ok;
+        if(app->ble_hid_profile) {
+            ok=type_text_over_bluetooth(app,a->username);
+            status_show(app,"LOCKBOX",ok?"Username typed over BLE":
+                        (app->ble_connected?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
+        } else {
+            ok=type_text_over_usb(a->username);
+            status_show(app,"LOCKBOX",ok?"Username typed":"USB keyboard unavailable");
+        }
     } else if(button==GuiButtonTypeRight && a->saved_password[0]) {
-        bool ok=type_text_over_usb(a->saved_password);
-        status_show(app,"LOCKBOX",ok?"Password typed":"USB keyboard unavailable");
+        bool ok;
+        if(app->ble_hid_profile) {
+            ok=type_text_over_bluetooth(app,a->saved_password);
+            status_show(app,"LOCKBOX",ok?"Password typed over BLE":
+                        (app->ble_connected?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
+        } else {
+            ok=type_text_over_usb(a->saved_password);
+            status_show(app,"LOCKBOX",ok?"Password typed":"USB keyboard unavailable");
+        }
     }
 }
 
@@ -656,6 +735,7 @@ static void secret_done(void* context) {
 }
 
 static void launch_u2f(LockboxApp* app) {
+    bluetooth_keyboard_stop(app);
     /*
      * Stop LOCKBOX's dispatcher first. The caller's main loop will release
      * LOCKBOX's GUI views before entering ZeroFIDO, then recreate them after
@@ -667,6 +747,19 @@ static void launch_u2f(LockboxApp* app) {
 
 static void menu_callback(void* context,InputType type,uint32_t index) {
     LockboxApp* app=context;
+    if(index==MENU_BLUETOOTH) {
+        if(type!=InputTypeShort) return;
+        if(app->ble_hid_profile) {
+            bluetooth_keyboard_stop(app);
+            status_show(app,"LOCKBOX","Bluetooth keyboard disconnected");
+        } else if(bluetooth_keyboard_start(app)) {
+            status_show(app,"Bluetooth keyboard","Pair with Control [Flipper name]");
+        } else {
+            status_show(app,"LOCKBOX","Could not start Bluetooth");
+        }
+        menu_rebuild(app);
+        return;
+    }
     if(index==MENU_U2F) {
         if(type==InputTypeShort) launch_u2f(app);
         return;
@@ -682,7 +775,7 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
         return;
     }
-    size_t account=index-4;
+    size_t account=index-MENU_ACCOUNT_BASE;
     if(account>=app->count || type!=InputTypeShort) return;
     app->selected=account;
     submenu_reset(app->entry_menu);
@@ -752,9 +845,11 @@ static void menu_rebuild(LockboxApp* app) {
     submenu_add_item_ex(app->menu,"+ Add 2FA only",MENU_ADD_TOTP,menu_callback,app);
     submenu_add_item_ex(app->menu,"+ Add password",MENU_ADD_PASSWORD,menu_callback,app);
     submenu_add_item_ex(app->menu,"+ Add password + 2FA",MENU_ADD_COMBO,menu_callback,app);
+    submenu_add_item_ex(app->menu,app->ble_hid_profile?"Disconnect Bluetooth keyboard":"Connect Bluetooth keyboard",
+                        MENU_BLUETOOTH,menu_callback,app);
     submenu_add_item_ex(app->menu,"U2F Security Key",MENU_U2F,menu_callback,app);
     for(size_t i=0;i<app->count;i++)
-        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+4,menu_callback,app);
+        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+MENU_ACCOUNT_BASE,menu_callback,app);
 }
 
 static void show_code(LockboxApp* app,size_t index) {
@@ -785,6 +880,7 @@ static void lockbox_ui_init(LockboxApp* app) {
 }
 
 static void lockbox_ui_deinit(LockboxApp* app) {
+    bluetooth_keyboard_stop(app);
     if(app->dispatcher) {
         view_dispatcher_remove_view(app->dispatcher, VIEW_MENU);
         view_dispatcher_remove_view(app->dispatcher, VIEW_ENTRY_MENU);
