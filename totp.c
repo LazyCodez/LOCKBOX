@@ -13,7 +13,7 @@ static void transform(Sha1* s, const uint8_t b[64]) {
     s->h[0]+=a;s->h[1]+=bb;s->h[2]+=c;s->h[3]+=d;s->h[4]+=e;
     /* The message schedule contains HMAC-derived material. */
     volatile uint32_t* wipe = w;
-    for(size_t i=0;i<COUNT_OF(w);i++) wipe[i]=0;
+    for(size_t i=0;i<80U;i++) wipe[i]=0;
 }
 static void init(Sha1* s){memset(s,0,sizeof(*s));s->h[0]=0x67452301U;s->h[1]=0xEFCDAB89U;s->h[2]=0x98BADCFEU;s->h[3]=0x10325476U;s->h[4]=0xC3D2E1F0U;}
 static void update(Sha1* s,const uint8_t* p,size_t n){s->bits+=(uint64_t)n*8U;while(n){size_t z=64U-s->used;if(z>n)z=n;memcpy(s->block+s->used,p,z);s->used+=z;p+=z;n-=z;if(s->used==64U){transform(s,s->block);s->used=0;}}}
