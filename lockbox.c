@@ -2,6 +2,7 @@
 #include <furi_hal.h>
 #include <furi_hal_usb.h>
 #include <furi_hal_usb_hid.h>
+#include "src/lockbox_ble.h"
 #include <usb_hid.h>
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
@@ -34,10 +35,13 @@ extern int32_t zerofido_main(void* p);
 #define VIEW_TEXT 1
 #define VIEW_CODE 2
 #define VIEW_STATUS 3
+#define VIEW_ENTRY_MENU 4
 #define MENU_ADD_TOTP 0
 #define MENU_ADD_PASSWORD 1
 #define MENU_ADD_COMBO 2
-#define MENU_U2F 3
+#define MENU_BLUETOOTH 3
+#define MENU_U2F 4
+#define MENU_ACCOUNT_BASE 5
 #define ENTRY_TOTP 0
 #define ENTRY_PASSWORD 1
 #define ENTRY_COMBO 2
@@ -55,10 +59,12 @@ typedef struct {
     ViewDispatcher* dispatcher;
     Gui* gui;
     Submenu* menu;
+    Submenu* entry_menu;
     LockboxKeyboard* text_input;
     Widget* code_view;
     Widget* status_view;
     Storage* storage;
+    LockboxBleKeyboard* ble_keyboard;
     Account accounts[MAX_ACCOUNTS];
     size_t count, selected;
     char label_buffer[LABEL_LEN], secret_buffer[SECRET_LEN];
@@ -85,6 +91,11 @@ static void launch_u2f(LockboxApp* app);
 static void username_done(void* context);
 static void saved_password_done(void* context);
 static void finish_entry(LockboxApp* app);
+static bool bluetooth_keyboard_start(LockboxApp* app);
+static void bluetooth_keyboard_stop(LockboxApp* app);
+static bool type_text_over_bluetooth(LockboxApp* app,const char* value);
+static void change_password_done(void* context);
+static void entry_menu_callback(void* context,InputType type,uint32_t index);
 
 
 #define KB_SPACE ((char)1)
@@ -107,7 +118,7 @@ static const char keyboard_symbols[40] = {
 33,64,35,36,37,94,38,42,40,41,
 45,95,61,43,91,93,123,125,59,58,
 39,34,44,46,60,62,63,47,92,126,
-124,96,43,61,95,45,KB_PAGE,KB_SPACE,KB_DELETE,KB_SAVE
+58,96,43,61,95,45,KB_PAGE,KB_SPACE,KB_DELETE,KB_SAVE
 };
 static char keyboard_key_at(const LockboxKeyboardModel* m,uint8_t row,uint8_t col) {
  return m->symbols?keyboard_symbols[row*10+col]:keyboard_alpha[row*10+col];
@@ -117,8 +128,8 @@ static void keyboard_insert(LockboxKeyboardModel* m,char value) {
  if(m->clear_on_first){n=0;m->buffer[0]='\0';m->clear_on_first=false;}
  if(n+1<m->buffer_size){m->buffer[n]=value;m->buffer[n+1]='\0';}
 }
-static void keyboard_draw(Canvas* c,void* context) {
- LockboxKeyboardModel* m=context;
+static void keyboard_draw(Canvas* c,void* model) {
+ LockboxKeyboardModel* m=model;
  canvas_clear(c);canvas_set_color(c,ColorBlack);canvas_set_font(c,FontSecondary);
  canvas_draw_str(c,2,7,m->header?m->header:"Enter text");
  canvas_draw_str(c,99,7,m->symbols?"SYM":"ABC");
@@ -140,36 +151,83 @@ static void keyboard_draw(Canvas* c,void* context) {
  canvas_set_color(c,ColorBlack);
 }
 static bool keyboard_input(InputEvent* event,void* context) {
- LockboxKeyboard* keyboard=context;
- View* view=keyboard->view;
- LockboxKeyboardModel* m=view_get_model(view);
- if(event->type==InputTypeShort){
-  switch(event->key){
-  case InputKeyUp:if(m->row>0)m->row--;break;
-  case InputKeyDown:if(m->row<3)m->row++;break;
-  case InputKeyLeft:m->column=m->column==0?9:m->column-1;break;
-  case InputKeyRight:m->column=(m->column+1)%10;break;
-  case InputKeyOk:{
-   char key=keyboard_key_at(m,m->row,m->column);
-   if(key==KB_PAGE){m->symbols=!m->symbols;m->uppercase=false;}
-   else if(key==KB_SPACE)keyboard_insert(m,' ');
-   else if(key==KB_DELETE){size_t n=strlen(m->buffer);if(n)m->buffer[n-1]='\0';m->clear_on_first=false;}
-   else if(key==KB_SAVE){if(m->callback&&strlen(m->buffer)>=m->minimum_length)m->callback(m->callback_context);}
-   else keyboard_insert(m,m->uppercase?(char)toupper((unsigned char)key):key);
-   break;
-  }
-  case InputKeyBack:view_commit_model(view,true);return false;
-  default:break;
-  }
-  view_commit_model(view,true);
- }else if(event->type==InputTypeLong&&event->key==InputKeyOk){m->uppercase=!m->uppercase;view_commit_model(view,true);}
- else if(event->type==InputTypeLong&&event->key==InputKeyLeft){m->symbols=!m->symbols;m->uppercase=false;view_commit_model(view,true);}
- else if(event->type==InputTypeLong&&event->key==InputKeyBack){if(m->buffer)memset(m->buffer,0,m->buffer_size);m->clear_on_first=false;view_commit_model(view,true);}
- else if(event->type==InputTypeRepeat){
-  switch(event->key){case InputKeyUp:if(m->row>0)m->row--;break;case InputKeyDown:if(m->row<3)m->row++;break;case InputKeyLeft:m->column=m->column==0?9:m->column-1;break;case InputKeyRight:m->column=(m->column+1)%10;break;default:break;}
-  view_commit_model(view,true);
- }
- return true;
+    LockboxKeyboard* keyboard=context;
+    View* view=keyboard->view;
+    LockboxKeyboardCallback submit_callback=NULL;
+    void* submit_context=NULL;
+    bool handled=true;
+    bool redraw=false;
+    bool submit=false;
+
+    LockboxKeyboardModel* m=view_get_model(view);
+    if(event->type==InputTypeShort || event->type==InputTypeRepeat) {
+        switch(event->key) {
+        case InputKeyUp:
+            if(m->row>0) m->row--;
+            redraw=true;
+            break;
+        case InputKeyDown:
+            if(m->row<3) m->row++;
+            redraw=true;
+            break;
+        case InputKeyLeft:
+            m->column=m->column==0?9:m->column-1;
+            redraw=true;
+            break;
+        case InputKeyRight:
+            m->column=(m->column+1)%10;
+            redraw=true;
+            break;
+        case InputKeyOk:
+            if(event->type==InputTypeRepeat) break;
+            {
+                char key=keyboard_key_at(m,m->row,m->column);
+                if(key==KB_PAGE) {
+                    m->symbols=!m->symbols;
+                    m->uppercase=false;
+                } else if(key==KB_SPACE) {
+                    keyboard_insert(m,' ');
+                } else if(key==KB_DELETE) {
+                    size_t n=strlen(m->buffer);
+                    if(n) m->buffer[n-1]='\0';
+                    m->clear_on_first=false;
+                } else if(key==KB_SAVE) {
+                    if(m->callback && strlen(m->buffer)>=m->minimum_length) {
+                        submit_callback=m->callback;
+                        submit_context=m->callback_context;
+                        submit=true;
+                    }
+                } else {
+                    keyboard_insert(m,m->uppercase?(char)toupper((unsigned char)key):key);
+                }
+            }
+            redraw=true;
+            break;
+        case InputKeyBack:
+            handled=false;
+            break;
+        default:
+            break;
+        }
+    } else if(event->type==InputTypeLong) {
+        if(event->key==InputKeyOk) {
+            m->uppercase=!m->uppercase;
+            redraw=true;
+        } else if(event->key==InputKeyLeft) {
+            m->symbols=!m->symbols;
+            m->uppercase=false;
+            redraw=true;
+        } else if(event->key==InputKeyBack) {
+            if(m->buffer) memset(m->buffer,0,m->buffer_size);
+            m->clear_on_first=false;
+            redraw=true;
+        }
+    }
+
+    /* Always release the locking view model before changing views or invoking callbacks. */
+    view_commit_model(view,redraw);
+    if(submit && submit_callback) submit_callback(submit_context);
+    return handled;
 }
 static LockboxKeyboard* lockbox_keyboard_alloc(void){
  LockboxKeyboard* k=malloc(sizeof(LockboxKeyboard));furi_check(k);k->view=view_alloc();
@@ -357,6 +415,22 @@ static void status_show(LockboxApp* app,const char* title,const char* message) {
 
 static void code_refresh(LockboxApp* app);
 
+/* Map characters for a UK Windows keyboard. The firmware's
+ * HID_ASCII_TO_KEY table assumes a US layout, where shifted 3 is '#'.
+ * On UK layouts shifted 3 is '£'; '#' is the dedicated HID usage 0x32. */
+static uint16_t lockbox_uk_ascii_to_key(char ch) {
+    switch(ch) {
+    case '#': return 0x32; /* Non-US hash/tilde key, unshifted on UK layout */
+    case '~': return 0x32 | KEY_MOD_LEFT_SHIFT;
+    case '"': return HID_KEYBOARD_2 | KEY_MOD_LEFT_SHIFT;
+    case '@': return HID_KEYBOARD_APOSTROPHE | KEY_MOD_LEFT_SHIFT;
+    case '\\': return 0x64; /* Non-US backslash key */
+    case '|': return 0x64 | KEY_MOD_LEFT_SHIFT;
+    case '\'': return HID_KEYBOARD_APOSTROPHE;
+    default: return HID_ASCII_TO_KEY(ch);
+    }
+}
+
 static bool type_text_over_usb(const char* value) {
     FuriHalUsbHidConfig config = {
         .vid = 0x046D, .pid = 0xC529,
@@ -367,7 +441,7 @@ static bool type_text_over_usb(const char* value) {
     bool typed=furi_hal_hid_is_connected();
     if(typed) {
         for(const char* p=value; *p; p++) {
-            uint16_t key=HID_ASCII_TO_KEY(*p);
+            uint16_t key=lockbox_uk_ascii_to_key(*p);
             if(key==HID_KEYBOARD_NONE) { typed=false; continue; }
             if(!furi_hal_hid_kb_press(key)) { typed=false; break; }
             furi_delay_ms(12);
@@ -381,6 +455,24 @@ static bool type_text_over_usb(const char* value) {
     return typed;
 }
 
+static bool bluetooth_keyboard_start(LockboxApp* app) {
+    if(app->ble_keyboard) return true;
+    storage_common_mkdir(app->storage,DATA_DIR);
+    app->ble_keyboard=lockbox_ble_keyboard_start();
+    return app->ble_keyboard!=NULL;
+}
+
+static void bluetooth_keyboard_stop(LockboxApp* app) {
+    if(app->ble_keyboard) {
+        lockbox_ble_keyboard_stop(app->ble_keyboard);
+        app->ble_keyboard=NULL;
+    }
+}
+
+static bool type_text_over_bluetooth(LockboxApp* app,const char* value) {
+    return lockbox_ble_keyboard_type(app->ble_keyboard,value,lockbox_uk_ascii_to_key);
+}
+
 static void detail_button_callback(GuiButtonType button, InputType type, void* context) {
     LockboxApp* app=context;
     if(type!=InputTypeShort || app->selected>=app->count) return;
@@ -389,11 +481,25 @@ static void detail_button_callback(GuiButtonType button, InputType type, void* c
         app->password_revealed=!app->password_revealed;
         code_refresh(app);
     } else if(button==GuiButtonTypeCenter && a->username[0]) {
-        bool ok=type_text_over_usb(a->username);
-        status_show(app,"LOCKBOX",ok?"Username typed":"USB keyboard unavailable");
+        bool ok;
+        if(app->ble_keyboard) {
+            ok=type_text_over_bluetooth(app,a->username);
+            status_show(app,"LOCKBOX",ok?"Username typed over BLE":
+                        (lockbox_ble_keyboard_is_connected(app->ble_keyboard)?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
+        } else {
+            ok=type_text_over_usb(a->username);
+            status_show(app,"LOCKBOX",ok?"Username typed":"USB keyboard unavailable");
+        }
     } else if(button==GuiButtonTypeRight && a->saved_password[0]) {
-        bool ok=type_text_over_usb(a->saved_password);
-        status_show(app,"LOCKBOX",ok?"Password typed":"USB keyboard unavailable");
+        bool ok;
+        if(app->ble_keyboard) {
+            ok=type_text_over_bluetooth(app,a->saved_password);
+            status_show(app,"LOCKBOX",ok?"Password typed over BLE":
+                        (lockbox_ble_keyboard_is_connected(app->ble_keyboard)?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
+        } else {
+            ok=type_text_over_usb(a->saved_password);
+            status_show(app,"LOCKBOX",ok?"Password typed":"USB keyboard unavailable");
+        }
     }
 }
 
@@ -589,6 +695,7 @@ static void secret_done(void* context) {
 }
 
 static void launch_u2f(LockboxApp* app) {
+    bluetooth_keyboard_stop(app);
     /*
      * Stop LOCKBOX's dispatcher first. The caller's main loop will release
      * LOCKBOX's GUI views before entering ZeroFIDO, then recreate them after
@@ -600,6 +707,19 @@ static void launch_u2f(LockboxApp* app) {
 
 static void menu_callback(void* context,InputType type,uint32_t index) {
     LockboxApp* app=context;
+    if(index==MENU_BLUETOOTH) {
+        if(type!=InputTypeShort) return;
+        if(app->ble_keyboard) {
+            bluetooth_keyboard_stop(app);
+            status_show(app,"LOCKBOX","Bluetooth keyboard disconnected");
+        } else if(bluetooth_keyboard_start(app)) {
+            status_show(app,"Bluetooth keyboard","Pair with Control [Flipper name]");
+        } else {
+            status_show(app,"LOCKBOX","Could not start Bluetooth");
+        }
+        menu_rebuild(app);
+        return;
+    }
     if(index==MENU_U2F) {
         if(type==InputTypeShort) launch_u2f(app);
         return;
@@ -615,14 +735,68 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
         view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
         return;
     }
-    size_t account=index-4;
-    if(account>=app->count) return;
-    if(type==InputTypeLong) {
-        for(size_t i=account;i+1<app->count;i++) app->accounts[i]=app->accounts[i+1];
+    size_t account=index-MENU_ACCOUNT_BASE;
+    if(account>=app->count || type!=InputTypeShort) return;
+    app->selected=account;
+    submenu_reset(app->entry_menu);
+    submenu_set_header(app->entry_menu,app->accounts[account].label);
+    submenu_add_item_ex(app->entry_menu,"View account",0,entry_menu_callback,app);
+    submenu_add_item_ex(app->entry_menu,"Add / change password",1,entry_menu_callback,app);
+    submenu_add_item_ex(app->entry_menu,"Delete account",2,entry_menu_callback,app);
+    submenu_add_item_ex(app->entry_menu,"Back",3,entry_menu_callback,app);
+    view_dispatcher_switch_to_view(app->dispatcher,VIEW_ENTRY_MENU);
+}
+
+static void entry_menu_callback(void* context,InputType type,uint32_t index) {
+    LockboxApp* app=context;
+    if(type!=InputTypeShort || app->selected>=app->count) return;
+    if(index==0) {
+        show_code(app,app->selected);
+    } else if(index==1) {
+        memset(app->saved_password_buffer,0,sizeof(app->saved_password_buffer));
+        lockbox_keyboard_reset(app->text_input);
+        lockbox_keyboard_set_minimum_length(app->text_input,1);
+        lockbox_keyboard_set_header_text(app->text_input,"New saved password");
+        lockbox_keyboard_set_result_callback(app->text_input,change_password_done,app,
+                                             app->saved_password_buffer,sizeof(app->saved_password_buffer),true);
+        view_dispatcher_switch_to_view(app->dispatcher,VIEW_TEXT);
+    } else if(index==2) {
+        for(size_t i=app->selected;i+1<app->count;i++) app->accounts[i]=app->accounts[i+1];
         app->count--;
-        save_accounts(app);
+        memset(&app->accounts[app->count],0,sizeof(Account));
+        if(!save_accounts(app)) {
+            status_show(app,"LOCKBOX","Could not delete account");
+            return;
+        }
         menu_rebuild(app);
-    } else if(type==InputTypeShort) show_code(app,account);
+        view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
+    } else {
+        view_dispatcher_switch_to_view(app->dispatcher,VIEW_MENU);
+    }
+}
+
+static void change_password_done(void* context) {
+    LockboxApp* app=context;
+    if(app->selected>=app->count || !app->saved_password_buffer[0] ||
+       !field_safe(app->saved_password_buffer)) {
+        status_show(app,"LOCKBOX","Invalid password");
+        return;
+    }
+    Account* account=&app->accounts[app->selected];
+    char previous[SAVED_PASSWORD_LEN];
+    strlcpy(previous,account->saved_password,sizeof(previous));
+    strlcpy(account->saved_password,app->saved_password_buffer,sizeof(account->saved_password));
+    if(!save_accounts(app)) {
+        strlcpy(account->saved_password,previous,sizeof(account->saved_password));
+        memset(previous,0,sizeof(previous));
+        memset(app->saved_password_buffer,0,sizeof(app->saved_password_buffer));
+        status_show(app,"LOCKBOX","Could not save new password");
+        return;
+    }
+    memset(previous,0,sizeof(previous));
+    memset(app->saved_password_buffer,0,sizeof(app->saved_password_buffer));
+    menu_rebuild(app);
+    show_code(app,app->selected);
 }
 
 static void menu_rebuild(LockboxApp* app) {
@@ -631,9 +805,11 @@ static void menu_rebuild(LockboxApp* app) {
     submenu_add_item_ex(app->menu,"+ Add 2FA only",MENU_ADD_TOTP,menu_callback,app);
     submenu_add_item_ex(app->menu,"+ Add password",MENU_ADD_PASSWORD,menu_callback,app);
     submenu_add_item_ex(app->menu,"+ Add password + 2FA",MENU_ADD_COMBO,menu_callback,app);
+    submenu_add_item_ex(app->menu,app->ble_keyboard?"Disconnect Bluetooth keyboard":"Connect Bluetooth keyboard",
+                        MENU_BLUETOOTH,menu_callback,app);
     submenu_add_item_ex(app->menu,"U2F Security Key",MENU_U2F,menu_callback,app);
     for(size_t i=0;i<app->count;i++)
-        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+4,menu_callback,app);
+        submenu_add_item_ex(app->menu,app->accounts[i].label,(uint32_t)i+MENU_ACCOUNT_BASE,menu_callback,app);
 }
 
 static void show_code(LockboxApp* app,size_t index) {
@@ -648,10 +824,12 @@ static void show_code(LockboxApp* app,size_t index) {
 static void lockbox_ui_init(LockboxApp* app) {
     app->dispatcher = view_dispatcher_alloc();
     app->menu = submenu_alloc();
+    app->entry_menu = submenu_alloc();
     app->text_input = lockbox_keyboard_alloc();
 
     /* Detail and status widgets are allocated only when first needed. */
     view_dispatcher_add_view(app->dispatcher, VIEW_MENU, submenu_get_view(app->menu));
+    view_dispatcher_add_view(app->dispatcher, VIEW_ENTRY_MENU, submenu_get_view(app->entry_menu));
     view_dispatcher_add_view(app->dispatcher, VIEW_TEXT, lockbox_keyboard_get_view(app->text_input));
     view_dispatcher_set_event_callback_context(app->dispatcher, app);
     view_dispatcher_set_navigation_event_callback(app->dispatcher, navigation_callback);
@@ -662,8 +840,10 @@ static void lockbox_ui_init(LockboxApp* app) {
 }
 
 static void lockbox_ui_deinit(LockboxApp* app) {
+    bluetooth_keyboard_stop(app);
     if(app->dispatcher) {
         view_dispatcher_remove_view(app->dispatcher, VIEW_MENU);
+        view_dispatcher_remove_view(app->dispatcher, VIEW_ENTRY_MENU);
         view_dispatcher_remove_view(app->dispatcher, VIEW_TEXT);
         if(app->code_view) view_dispatcher_remove_view(app->dispatcher, VIEW_CODE);
         if(app->status_view) view_dispatcher_remove_view(app->dispatcher, VIEW_STATUS);
@@ -672,6 +852,7 @@ static void lockbox_ui_deinit(LockboxApp* app) {
     if(app->status_view) widget_free(app->status_view);
     if(app->code_view) widget_free(app->code_view);
     if(app->text_input) lockbox_keyboard_free(app->text_input);
+    if(app->entry_menu) submenu_free(app->entry_menu);
     if(app->menu) submenu_free(app->menu);
     if(app->dispatcher) view_dispatcher_free(app->dispatcher);
     if(app->gui) furi_record_close(RECORD_GUI);
@@ -680,6 +861,7 @@ static void lockbox_ui_deinit(LockboxApp* app) {
     app->code_view = NULL;
     app->text_input = NULL;
     app->menu = NULL;
+    app->entry_menu = NULL;
     app->dispatcher = NULL;
     app->gui = NULL;
 }
