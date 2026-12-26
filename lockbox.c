@@ -492,10 +492,10 @@ static void detail_button_callback(GuiButtonType button, InputType type, void* c
         }
     } else if(button==GuiButtonTypeRight && a->saved_password[0]) {
         bool ok;
-        if(app->ble_hid_profile) {
+        if(app->ble_keyboard) {
             ok=type_text_over_bluetooth(app,a->saved_password);
             status_show(app,"LOCKBOX",ok?"Password typed over BLE":
-                        (app->ble_connected?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
+                        (lockbox_ble_keyboard_is_connected(app->ble_keyboard)?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
         } else {
             ok=type_text_over_usb(a->saved_password);
             status_show(app,"LOCKBOX",ok?"Password typed":"USB keyboard unavailable");
@@ -709,7 +709,7 @@ static void menu_callback(void* context,InputType type,uint32_t index) {
     LockboxApp* app=context;
     if(index==MENU_BLUETOOTH) {
         if(type!=InputTypeShort) return;
-        if(app->ble_hid_profile) {
+        if(app->ble_keyboard) {
             bluetooth_keyboard_stop(app);
             status_show(app,"LOCKBOX","Bluetooth keyboard disconnected");
         } else if(bluetooth_keyboard_start(app)) {
