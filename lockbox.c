@@ -482,7 +482,7 @@ static void detail_button_callback(GuiButtonType button, InputType type, void* c
         code_refresh(app);
     } else if(button==GuiButtonTypeCenter && a->username[0]) {
         bool ok;
-        if(app->ble_keyboard) {
+        if(app->ble_keyboard && lockbox_ble_keyboard_is_connected(app->ble_keyboard)) {
             ok=type_text_over_bluetooth(app,a->username);
             status_show(app,"LOCKBOX",ok?"Username typed over BLE":
                         (lockbox_ble_keyboard_is_connected(app->ble_keyboard)?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
@@ -492,7 +492,7 @@ static void detail_button_callback(GuiButtonType button, InputType type, void* c
         }
     } else if(button==GuiButtonTypeRight && a->saved_password[0]) {
         bool ok;
-        if(app->ble_keyboard) {
+        if(app->ble_keyboard && lockbox_ble_keyboard_is_connected(app->ble_keyboard)) {
             ok=type_text_over_bluetooth(app,a->saved_password);
             status_show(app,"LOCKBOX",ok?"Password typed over BLE":
                         (lockbox_ble_keyboard_is_connected(app->ble_keyboard)?"Bluetooth typing failed":"Pair Bluetooth keyboard first"));
