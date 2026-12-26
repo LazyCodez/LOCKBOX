@@ -158,26 +158,11 @@ struct LockboxBleServiceHid {
 };
 
 static BleEventAckStatus lockbox_hid_service_event_handler(void* event, void* context) {
-    LockboxBleServiceHid* hid_svc = (LockboxBleServiceHid*)context;
-
-    BleEventAckStatus ret = BleEventNotAck;
-    hci_event_pckt* event_pckt = (hci_event_pckt*)(((hci_uart_pckt*)event)->data);
-    evt_blecore_aci* blecore_evt = (evt_blecore_aci*)event_pckt->data;
-
-    if(event_pckt->evt == HCI_VENDOR_SPECIFIC_DEBUG_EVT_CODE) {
-        if(blecore_evt->ecode == ACI_GATT_ATTRIBUTE_MODIFIED_VSEVT_CODE) {
-            // Only claim writes to this service's own attributes, so that
-            // other services in the same profile still receive theirs
-            aci_gatt_attribute_modified_event_rp0* attribute_modified =
-                (aci_gatt_attribute_modified_event_rp0*)blecore_evt->data;
-            if(attribute_modified->Attr_Handle > hid_svc->svc_handle &&
-               attribute_modified->Attr_Handle <
-                   hid_svc->svc_handle + BLE_SVC_HID_MAX_ATTR_RECORDS) {
-                ret = BleEventAckFlowEnable;
-            }
-        }
-    }
-    return ret;
+    UNUSED(event);
+    UNUSED(context);
+    /* This profile owns the HID GATT service and must allow its GATT writes
+       (including notification subscription) to flow through the BLE stack. */
+    return BleEventAckFlowEnable;
 }
 
 LockboxBleServiceHid* lockbox_hid_service_start(void) {
