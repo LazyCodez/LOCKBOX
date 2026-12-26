@@ -1,40 +1,25 @@
 #include "lockbox_ble.h"
 
 #include <furi.h>
-#include <furi_hal_bt.h>
 #include <furi_hal_version.h>
+#include <furi_hal_bt.h>
 #include <bt/bt_service/bt.h>
 #include <furi_ble/profile_interface.h>
+#include "lockbox_hid_service.h"
 #include <furi_ble/gatt.h>
 
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
-/* Bluetooth SIG HID/GATT identifiers and ATT properties used by the keyboard profile. */
-#define HUMAN_INTERFACE_DEVICE_SERVICE_UUID 0x1812
-#define PROTOCOL_MODE_CHAR_UUID 0x2A4E
-#define REPORT_MAP_CHAR_UUID 0x2A4B
-#define HID_INFORMATION_CHAR_UUID 0x2A4A
-#define HID_CONTROL_POINT_CHAR_UUID 0x2A4C
-#define REPORT_CHAR_UUID 0x2A4D
-#define REPORT_REFERENCE_DESCRIPTOR_UUID 0x2908
-#define GAP_APPEARANCE_KEYBOARD 0x03C1
-#define ATTR_ACCESS_READ 0x01
-#define CHAR_VALUE_LEN_CONSTANT 0x00
-
-#define LOCKBOX_HID_REPORT_LENGTH 8
-#define LOCKBOX_HID_ATTRIBUTE_COUNT 13
+#define LOCKBOX_HID_REPORT_LEN 8
+#define HID_SERVICE_UUID 0x1812
+#define HID_APPEARANCE_KEYBOARD 0x03C1
 
 typedef struct {
     FuriHalBleProfileBase base;
-    uint16_t service_handle;
-    BleGattCharacteristicInstance protocol_mode;
-    BleGattCharacteristicInstance report_map;
-    BleGattCharacteristicInstance information;
-    BleGattCharacteristicInstance control_point;
-    BleGattCharacteristicInstance input_report;
-    uint8_t report[LOCKBOX_HID_REPORT_LENGTH];
+    LockboxBleServiceHid* hid;
+    uint8_t keyboard_report[LOCKBOX_HID_REPORT_LEN];
 } LockboxBleProfile;
 
 struct LockboxBleKeyboard {
@@ -43,141 +28,70 @@ struct LockboxBleKeyboard {
     volatile bool connected;
 };
 
-static const Service_UUID_t lockbox_hid_service_uuid = {
-    .Service_UUID_16 = HUMAN_INTERFACE_DEVICE_SERVICE_UUID,
-};
-
+/* Full keyboard + mouse + consumer report map, matching Unleashed's HID profile. */
 static const uint8_t lockbox_report_map[] = {
-    0x05, 0x01,       /* Usage Page (Generic Desktop) */
-    0x09, 0x06,       /* Usage (Keyboard) */
-    0xA1, 0x01,       /* Collection (Application) */
-    0x85, 0x01,       /* Report ID (1) */
-    0x05, 0x07,       /* Usage Page (Keyboard/Keypad) */
-    0x19, 0xE0,       /* Usage Minimum (Left Control) */
-    0x29, 0xE7,       /* Usage Maximum (Right GUI) */
-    0x15, 0x00,       /* Logical Minimum (0) */
-    0x25, 0x01,       /* Logical Maximum (1) */
-    0x75, 0x01,       /* Report Size (1) */
-    0x95, 0x08,       /* Report Count (8) */
-    0x81, 0x02,       /* Input (Data, Variable, Absolute) */
-    0x95, 0x01,       /* Report Count (1) */
-    0x75, 0x08,       /* Report Size (8) */
-    0x81, 0x01,       /* Input (Constant) */
-    0x95, 0x06,       /* Report Count (6) */
-    0x75, 0x08,       /* Report Size (8) */
-    0x15, 0x00,       /* Logical Minimum (0) */
-    0x25, 0x65,       /* Logical Maximum (101) */
-    0x05, 0x07,       /* Usage Page (Keyboard/Keypad) */
-    0x19, 0x00,       /* Usage Minimum (0) */
-    0x29, 0x65,       /* Usage Maximum (101) */
-    0x81, 0x00,       /* Input (Data, Array) */
-    0xC0              /* End Collection */
+    /* Keyboard, report ID 1 */
+    0x05,0x01,0x09,0x06,0xA1,0x01,0x85,0x01,0x05,0x07,
+    0x19,0xE0,0x29,0xE7,0x15,0x00,0x25,0x01,0x75,0x01,
+    0x95,0x08,0x81,0x02,0x95,0x01,0x75,0x08,0x81,0x01,
+    0x05,0x08,0x95,0x08,0x75,0x01,0x19,0x01,0x29,0x08,
+    0x91,0x02,0x95,0x06,0x75,0x08,0x15,0x00,0x26,0xFF,0x00,
+    0x05,0x07,0x19,0x00,0x2A,0xFF,0x00,0x81,0x00,0xC0,
+    /* Mouse, report ID 2 */
+    0x05,0x01,0x09,0x02,0xA1,0x01,0x09,0x01,0xA1,0x00,
+    0x85,0x02,0x05,0x09,0x19,0x01,0x29,0x03,0x15,0x00,
+    0x25,0x01,0x95,0x03,0x75,0x01,0x81,0x02,0x95,0x05,
+    0x75,0x01,0x81,0x01,0x05,0x01,0x09,0x30,0x09,0x31,
+    0x09,0x38,0x15,0x81,0x25,0x7F,0x75,0x08,0x95,0x03,
+    0x81,0x06,0xC0,0xC0,
+    /* Consumer control, report ID 3 */
+    0x05,0x0C,0x09,0x01,0xA1,0x01,0x85,0x03,0x15,0x00,
+    0x26,0xFF,0x03,0x19,0x00,0x2A,0xFF,0x03,0x95,0x01,
+    0x75,0x10,0x81,0x00,0xC0,
 };
 
-static const uint8_t lockbox_hid_information[4] = {0x01, 0x01, 0x00, 0x03};
-static const uint8_t lockbox_zero_report[LOCKBOX_HID_REPORT_LENGTH] = {0};
-static const uint8_t lockbox_report_reference[2] = {0x01, 0x01};
-static const uint8_t lockbox_protocol_mode_value = 0x01;
-static const uint8_t lockbox_control_point_value = 0x00;
+static FuriHalBleProfileTemplate lockbox_profile_template;
 
-static bool lockbox_report_reference_callback(
-    const void* context,
-    const uint8_t** data,
-    uint16_t* data_len) {
-    UNUSED(context);
-    *data_len = sizeof(lockbox_report_reference);
-    if(data) *data = lockbox_report_reference;
-    return false;
+static FuriHalBleProfileBase* lockbox_profile_start(FuriHalBleProfileParams params) {
+    UNUSED(params);
+    LockboxBleProfile* profile = calloc(1, sizeof(LockboxBleProfile));
+    if(!profile) return NULL;
+
+    profile->base.config = &lockbox_profile_template;
+    profile->hid = lockbox_hid_service_start();
+    if(!profile->hid) {
+        free(profile);
+        return NULL;
+    }
+
+    if(!lockbox_hid_service_update_report_map(
+           profile->hid, lockbox_report_map, sizeof(lockbox_report_map))) {
+        lockbox_hid_service_stop(profile->hid);
+        free(profile);
+        return NULL;
+    }
+
+    uint8_t info[4] = {0x01, 0x01, 0x00, 0x03};
+    lockbox_hid_service_update_info(profile->hid, info);
+    return &profile->base;
 }
 
-static BleGattCharacteristicDescriptorParams lockbox_report_reference_descriptor = {
-    .uuid.Char_UUID_16 = REPORT_REFERENCE_DESCRIPTOR_UUID,
-    .data_callback.fn = lockbox_report_reference_callback,
-    .data_callback.context = NULL,
-    .uuid_type = UUID_TYPE_16,
-    .max_length = sizeof(lockbox_report_reference),
-    .security_permissions = ATTR_PERMISSION_NONE,
-    .access_permissions = ATTR_ACCESS_READ,
-    .gatt_evt_mask = GATT_DONT_NOTIFY_EVENTS,
-    .is_variable = CHAR_VALUE_LEN_CONSTANT,
-};
+static void lockbox_profile_stop(FuriHalBleProfileBase* base) {
+    if(!base) return;
+    LockboxBleProfile* profile = (LockboxBleProfile*)base;
+    if(profile->hid) lockbox_hid_service_stop(profile->hid);
+    free(profile);
+}
 
-static const BleGattCharacteristicParams lockbox_protocol_mode_characteristic = {
-    .name = "Protocol Mode",
-    .data_prop_type = FlipperGattCharacteristicDataFixed,
-    .data.fixed.ptr = &lockbox_protocol_mode_value,
-    .data.fixed.length = sizeof(lockbox_protocol_mode_value),
-    .uuid.Char_UUID_16 = PROTOCOL_MODE_CHAR_UUID,
-    .uuid_type = UUID_TYPE_16,
-    .char_properties = CHAR_PROP_READ | CHAR_PROP_WRITE_WITHOUT_RESP,
-    .security_permissions = ATTR_PERMISSION_NONE,
-    .gatt_evt_mask = GATT_NOTIFY_ATTRIBUTE_WRITE,
-    .is_variable = CHAR_VALUE_LEN_CONSTANT,
-};
-
-static const BleGattCharacteristicParams lockbox_report_map_characteristic = {
-    .name = "Report Map",
-    .data_prop_type = FlipperGattCharacteristicDataFixed,
-    .data.fixed.ptr = lockbox_report_map,
-    .data.fixed.length = sizeof(lockbox_report_map),
-    .uuid.Char_UUID_16 = REPORT_MAP_CHAR_UUID,
-    .uuid_type = UUID_TYPE_16,
-    .char_properties = CHAR_PROP_READ,
-    .security_permissions = ATTR_PERMISSION_NONE,
-    .gatt_evt_mask = GATT_DONT_NOTIFY_EVENTS,
-    .is_variable = CHAR_VALUE_LEN_CONSTANT,
-};
-
-static const BleGattCharacteristicParams lockbox_information_characteristic = {
-    .name = "HID Information",
-    .data_prop_type = FlipperGattCharacteristicDataFixed,
-    .data.fixed.ptr = lockbox_hid_information,
-    .data.fixed.length = sizeof(lockbox_hid_information),
-    .uuid.Char_UUID_16 = HID_INFORMATION_CHAR_UUID,
-    .uuid_type = UUID_TYPE_16,
-    .char_properties = CHAR_PROP_READ,
-    .security_permissions = ATTR_PERMISSION_NONE,
-    .gatt_evt_mask = GATT_DONT_NOTIFY_EVENTS,
-    .is_variable = CHAR_VALUE_LEN_CONSTANT,
-};
-
-static const BleGattCharacteristicParams lockbox_control_point_characteristic = {
-    .name = "HID Control Point",
-    .data_prop_type = FlipperGattCharacteristicDataFixed,
-    .data.fixed.ptr = &lockbox_control_point_value,
-    .data.fixed.length = sizeof(lockbox_control_point_value),
-    .uuid.Char_UUID_16 = HID_CONTROL_POINT_CHAR_UUID,
-    .uuid_type = UUID_TYPE_16,
-    .char_properties = CHAR_PROP_WRITE_WITHOUT_RESP,
-    .security_permissions = ATTR_PERMISSION_NONE,
-    .gatt_evt_mask = GATT_NOTIFY_ATTRIBUTE_WRITE,
-    .is_variable = CHAR_VALUE_LEN_CONSTANT,
-};
-
-static const BleGattCharacteristicParams lockbox_input_report_characteristic = {
-    .name = "Keyboard Input Report",
-    .descriptor_params = &lockbox_report_reference_descriptor,
-    .data_prop_type = FlipperGattCharacteristicDataFixed,
-    .data.fixed.ptr = lockbox_zero_report,
-    .data.fixed.length = LOCKBOX_HID_REPORT_LENGTH,
-    .uuid.Char_UUID_16 = REPORT_CHAR_UUID,
-    .uuid_type = UUID_TYPE_16,
-    .char_properties = CHAR_PROP_READ | CHAR_PROP_NOTIFY,
-    .security_permissions = ATTR_PERMISSION_NONE,
-    .gatt_evt_mask = GATT_DONT_NOTIFY_EVENTS,
-    .is_variable = CHAR_VALUE_LEN_CONSTANT,
-};
-
-static void lockbox_ble_profile_get_gap_config(
+static void lockbox_profile_get_gap_config(
     GapConfig* config,
-    FuriHalBleProfileParams profile_params) {
-    UNUSED(profile_params);
+    FuriHalBleProfileParams params) {
+    UNUSED(params);
     furi_check(config);
-
     memset(config, 0, sizeof(GapConfig));
     config->adv_service.UUID_Type = UUID_TYPE_16;
-    config->adv_service.Service_UUID_16 = HUMAN_INTERFACE_DEVICE_SERVICE_UUID;
-    config->appearance_char = GAP_APPEARANCE_KEYBOARD;
+    config->adv_service.Service_UUID_16 = HID_SERVICE_UUID;
+    config->appearance_char = HID_APPEARANCE_KEYBOARD;
     config->bonding_mode = true;
     config->pairing_method = GapPairingPinCodeVerifyYesNo;
     config->conn_param.conn_int_min = 0x0006;
@@ -186,78 +100,20 @@ static void lockbox_ble_profile_get_gap_config(
     config->conn_param.supervisor_timeout = 0;
     memcpy(config->mac_address, furi_hal_version_get_ble_mac(), sizeof(config->mac_address));
     config->mac_address[2]++;
-    snprintf(
-        config->adv_name,
-        sizeof(config->adv_name),
-        "%cLOCKBOX %s",
+    snprintf(config->adv_name, sizeof(config->adv_name), "%cLOCKBOX %s",
         furi_hal_version_get_ble_local_device_name_ptr()[0],
         furi_hal_version_get_name_ptr());
 }
 
-static const FuriHalBleProfileTemplate lockbox_ble_profile_template;
-
-static FuriHalBleProfileBase* lockbox_ble_profile_start(FuriHalBleProfileParams profile_params) {
-    UNUSED(profile_params);
-    LockboxBleProfile* profile = calloc(1, sizeof(LockboxBleProfile));
-    if(!profile) return NULL;
-
-    profile->base.config = &lockbox_ble_profile_template;
-    if(!ble_gatt_service_add(
-           UUID_TYPE_16,
-           &lockbox_hid_service_uuid,
-           PRIMARY_SERVICE,
-           LOCKBOX_HID_ATTRIBUTE_COUNT,
-           &profile->service_handle)) {
-        free(profile);
-        return NULL;
-    }
-
-    ble_gatt_characteristic_init(
-        profile->service_handle,
-        &lockbox_protocol_mode_characteristic,
-        &profile->protocol_mode);
-    ble_gatt_characteristic_init(
-        profile->service_handle,
-        &lockbox_report_map_characteristic,
-        &profile->report_map);
-    ble_gatt_characteristic_init(
-        profile->service_handle,
-        &lockbox_information_characteristic,
-        &profile->information);
-    ble_gatt_characteristic_init(
-        profile->service_handle,
-        &lockbox_control_point_characteristic,
-        &profile->control_point);
-    ble_gatt_characteristic_init(
-        profile->service_handle,
-        &lockbox_input_report_characteristic,
-        &profile->input_report);
-
-    return &profile->base;
-}
-
-static void lockbox_ble_profile_stop(FuriHalBleProfileBase* base) {
-    furi_check(base);
-    LockboxBleProfile* profile = (LockboxBleProfile*)base;
-    ble_gatt_characteristic_delete(profile->service_handle, &profile->protocol_mode);
-    ble_gatt_characteristic_delete(profile->service_handle, &profile->report_map);
-    ble_gatt_characteristic_delete(profile->service_handle, &profile->information);
-    ble_gatt_characteristic_delete(profile->service_handle, &profile->control_point);
-    ble_gatt_characteristic_delete(profile->service_handle, &profile->input_report);
-    ble_gatt_service_delete(profile->service_handle);
-    memset(profile, 0, sizeof(*profile));
-    free(profile);
-}
-
-static const FuriHalBleProfileTemplate lockbox_ble_profile_template = {
-    .start = lockbox_ble_profile_start,
-    .stop = lockbox_ble_profile_stop,
-    .get_gap_config = lockbox_ble_profile_get_gap_config,
+static FuriHalBleProfileTemplate lockbox_profile_template = {
+    .start = lockbox_profile_start,
+    .stop = lockbox_profile_stop,
+    .get_gap_config = lockbox_profile_get_gap_config,
 };
 
 static void lockbox_ble_status_changed(BtStatus status, void* context) {
     LockboxBleKeyboard* keyboard = context;
-    keyboard->connected = (status == BtStatusConnected);
+    if(keyboard) keyboard->connected = (status == BtStatusConnected);
 }
 
 LockboxBleKeyboard* lockbox_ble_keyboard_start(void) {
@@ -265,19 +121,19 @@ LockboxBleKeyboard* lockbox_ble_keyboard_start(void) {
     if(!keyboard) return NULL;
 
     keyboard->bt = furi_record_open(RECORD_BT);
-    bt_disconnect(keyboard->bt);
-    furi_delay_ms(200);
     bt_keys_storage_set_storage_path(keyboard->bt, "/ext/apps_data/lockbox/.bt_hid.keys");
-    keyboard->profile = bt_profile_start(keyboard->bt, &lockbox_ble_profile_template, NULL);
+
+    /* Register before profile startup so an early connection-state transition
+       cannot be missed while the HID profile is being installed. */
+    bt_set_status_changed_callback(keyboard->bt, lockbox_ble_status_changed, keyboard);
+    keyboard->profile = bt_profile_start(keyboard->bt, &lockbox_profile_template, NULL);
     if(!keyboard->profile) {
+        bt_set_status_changed_callback(keyboard->bt, NULL, NULL);
         bt_keys_storage_set_default_path(keyboard->bt);
         furi_record_close(RECORD_BT);
         free(keyboard);
         return NULL;
     }
-
-    bt_set_status_changed_callback(keyboard->bt, lockbox_ble_status_changed, keyboard);
-    furi_hal_bt_start_advertising();
     return keyboard;
 }
 
@@ -287,9 +143,9 @@ void lockbox_ble_keyboard_stop(LockboxBleKeyboard* keyboard) {
         bt_set_status_changed_callback(keyboard->bt, NULL, NULL);
         if(keyboard->profile) {
             LockboxBleProfile* profile = (LockboxBleProfile*)keyboard->profile;
-            memset(profile->report, 0, sizeof(profile->report));
-            ble_gatt_characteristic_update(
-                profile->service_handle, &profile->input_report, profile->report);
+            memset(profile->keyboard_report, 0, sizeof(profile->keyboard_report));
+            lockbox_hid_service_update_input_report(
+                profile->hid, 0, profile->keyboard_report, sizeof(profile->keyboard_report));
         }
         bt_disconnect(keyboard->bt);
         furi_delay_ms(200);
@@ -309,40 +165,41 @@ bool lockbox_ble_keyboard_type(
     LockboxBleKeyboard* keyboard,
     const char* value,
     LockboxBleKeyMapper mapper) {
-    if(!keyboard || !keyboard->profile || !keyboard->connected || !value || !mapper) return false;
+    if(!keyboard || !keyboard->profile || !keyboard->connected || !value || !mapper) {
+        return false;
+    }
+
     LockboxBleProfile* profile = (LockboxBleProfile*)keyboard->profile;
     bool typed = true;
-
     for(const char* p = value; *p; p++) {
         uint16_t mapped = mapper(*p);
         uint8_t usage = mapped & 0xFF;
-        uint8_t modifiers = mapped >> 8;
-        if(usage == 0) {
+        if(!usage) {
             typed = false;
             continue;
         }
 
-        memset(profile->report, 0, sizeof(profile->report));
-        profile->report[0] = modifiers;
-        profile->report[2] = usage;
-        if(!ble_gatt_characteristic_update(
-               profile->service_handle, &profile->input_report, profile->report)) {
+        memset(profile->keyboard_report, 0, sizeof(profile->keyboard_report));
+        profile->keyboard_report[0] = mapped >> 8;
+        profile->keyboard_report[2] = usage;
+        if(!lockbox_hid_service_update_input_report(
+               profile->hid, 0, profile->keyboard_report, sizeof(profile->keyboard_report))) {
             typed = false;
             break;
         }
-        furi_delay_ms(18);
+        furi_delay_ms(25);
 
-        memset(profile->report, 0, sizeof(profile->report));
-        if(!ble_gatt_characteristic_update(
-               profile->service_handle, &profile->input_report, profile->report)) {
+        memset(profile->keyboard_report, 0, sizeof(profile->keyboard_report));
+        if(!lockbox_hid_service_update_input_report(
+               profile->hid, 0, profile->keyboard_report, sizeof(profile->keyboard_report))) {
             typed = false;
             break;
         }
-        furi_delay_ms(18);
+        furi_delay_ms(25);
     }
 
-    memset(profile->report, 0, sizeof(profile->report));
-    ble_gatt_characteristic_update(
-        profile->service_handle, &profile->input_report, profile->report);
+    memset(profile->keyboard_report, 0, sizeof(profile->keyboard_report));
+    lockbox_hid_service_update_input_report(
+        profile->hid, 0, profile->keyboard_report, sizeof(profile->keyboard_report));
     return typed;
 }
