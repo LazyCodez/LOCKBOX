@@ -10,7 +10,7 @@ static void test_rfc6238_vectors(void) {
         1234567890ULL, 2000000000ULL, 20000000000ULL,
     };
     static const char* expected[] = {
-        "287082", "081152", "050471", "005924", "279037", "353130",
+        "287082", "081804", "050471", "005924", "279037", "353130",
     };
     static const uint8_t secret[] = "12345678901234567890";
     char code[7];
